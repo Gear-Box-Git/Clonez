@@ -8,21 +8,42 @@
     "dev": "vite --open",
     "build": "tsc --noEmit && vite build && node -e \"fs.copyFileSync('dist/index.html','Clonez.html')\"",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "exe": "npm run build && node -e \"fs.copyFileSync('Clonez.html','desktop/Clonez.html')\" && electron-builder --win portable --x64 --publish never"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "puppeteer-core": "^25.19.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.2"
-  },
-  "dependencies": {
+    "vitest": "^5.1.2",
     "@fontsource-variable/figtree": "^6.0.0",
     "@fontsource/bagel-fat-one": "^6.0.0",
     "three": "^0.188.0"
+  },
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "party.clonez.game",
+    "productName": "Clonez",
+    "artifactName": "Clonez.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**",
+      "!node_modules/**"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "icon": "desktop/icon.png",
+      "target": "portable"
+    }
   }
 }

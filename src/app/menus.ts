@@ -10,6 +10,9 @@ import { PuzzleScreen } from './puzzle';
 import { houseRules, resetRules, save, settings } from './settings';
 import { TutorialScreen } from './tutorial';
 
+/** Only there in the Windows version (desktop/). */
+const desktop = (window as unknown as { desktop?: { fullScreen(): void; quit(): void } }).desktop;
+
 const focusFor = (app: App) => new Focus((s) => app.audio.ui(s));
 const button = (f: Focus, label: string, ok: (n?: Nav) => void, cls = '') => f.add({ el: h(`button.btn${cls}`, null, label), ok });
 
@@ -44,7 +47,7 @@ export function titleScreen(app: App): Screen {
   const play = button(f, 'Party game', () => app.show(lobby(app)), '.main');
   const el = h('div.screen.title', null, logo, h('p.tagline', null, 'One stick. All of your clones.'),
     h('nav', null, play, button(f, 'One big crew', () => app.show(puzzleSelect(app))), learn, button(f, 'Settings', () => app.openOverlay(settingsMenu(app))),
-      button(f, 'Full screen', () => toggleFull())),
+      button(f, 'Full screen', () => toggleFull()), desktop ? button(f, 'Quit', () => desktop.quit()) : null),
     h('p.foot', null, settings.learned ? 'Keyboard, controllers and mouse all work here.' : 'New here? Learn to play takes about three minutes.'));
   if (!settings.learned) learn.classList.add('fresh');
   f.set(settings.learned ? 1 : 0, false);
@@ -54,6 +57,7 @@ export function titleScreen(app: App): Screen {
 export const pauseButton = (pause: () => void): HTMLElement => h('button.btn.pausebutton', { tabIndex: -1, 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: pause }, '❚❚');
 
 export function toggleFull(): void {
+  if (desktop) { desktop.fullScreen(); return; }
   try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen()
     // Where the browser allows it, Esc still pauses the game in full screen. Holding Esc leaves full screen.
     .then(() => (navigator as any).keyboard?.lock?.(['Escape'])).catch(() => {}); } catch { /* not allowed here */ }

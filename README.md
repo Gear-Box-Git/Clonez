@@ -13,6 +13,10 @@ Cover the glowing plates before your friends do. A clone that is blocked stays p
 
 Nothing to install, and no internet needed. Plug in controllers before or during play and press a button to wake them up.
 
+### Windows app
+
+`Clonez.exe` is the same game in its own full-screen window. F11 switches between a window and full screen.
+
 ## Controls
 
 | | Move | Clone | Shove |
@@ -40,6 +44,7 @@ npm install
 npm run dev      # play while editing
 npm test         # rules, puzzles and computer crews
 npm run build    # makes a new Clonez.html
+npm run exe      # makes release/Clonez.exe
 npx tsx tools/tournament.ts   # hundreds of computer matches, to check balance
 ```
 
