@@ -441,8 +441,9 @@ export class Sim {
       cells.push({ x, y, ring: Math.min(x, y, w - 1 - x, h - 1 - y), a: (Math.atan2(y - (h - 1) / 2, x - (w - 1) / 2) + Math.PI * 2) % Math.PI });
     }
     cells.sort((p, q) => p.ring - q.ring || p.a - q.a);
-    // Opposite tiles go together, so no corner is luckier than another.
-    for (let i = 0; i < cells.length; i += 2) this.shrinkQueue.push(cells.slice(i, i + 2));
+    // Opposite tiles go together, so no corner is luckier than another. The last few go one at a time:
+    // in pairs they took the last two crews down in the same instant, and nobody won.
+    for (let i = 0, k = 2; i < cells.length; i += k) { k = cells.length - i > 8 ? 2 : 1; this.shrinkQueue.push(cells.slice(i, i + k)); }
   }
 
   private updateSlides(): void {

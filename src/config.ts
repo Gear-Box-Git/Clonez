@@ -55,13 +55,18 @@ export const RULES = {
 
   // --- Arena rules ----------------------------------------------------------
   /** Conveyor: seconds between belt steps, and how long a step takes. */
-  beltEvery: 1.5,
+  // Was 1.5. At that pace a third to half of all Conveyor matches ran out the clock, with 3.0-3.5 locks a minute against 5-7
+  // elsewhere: nobody could line up beside a belt before it moved again. 2.5, with a gap in each long belt to rest on,
+  // gives 4.2 locks a minute, and one match in seven reaches the clock.
+  beltEvery: 2.5,
   beltTime: 0.4,
   /** Ice Tray: seconds per tile while sliding. */
   iceStep: 0.085,
   /** Crumble: landings a tile survives, shake before it drops, time until it grows back. */
-  crumbleHits: 4,
-  crumbleShake: 0.7,
+  // Was 4 landings and 0.7 s. Crews of six wore the floor out so fast that Last crew standing was over in 34 s, with only one
+  // fall in four caused by a rival. Six landings give rounds of about 50 s. A shake of 0.7 s was shorter than seeing it and hopping off.
+  crumbleHits: 6,
+  crumbleShake: 0.9,
   crumbleRegrow: 9,
 
   // --- Last crew standing ---------------------------------------------------

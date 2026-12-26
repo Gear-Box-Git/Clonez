@@ -1,5 +1,5 @@
 import type { Grid } from './grid';
-import type { Pos } from './types';
+import { DX, DY, type Pos } from './types';
 import type { Rng } from './rng';
 
 /** Pattern shapes. '*' plate, '#' needs a wall there (the wall trick), '.' anything. */
@@ -10,13 +10,12 @@ const SHAPES: { rows: string[]; weight: number }[] = [
   { rows: ['.*.', '*#*'], weight: 6 }, // caught on a wall
   { rows: ['.*', '*#', '.*'], weight: 6 },
   { rows: ['*.', '#*', '*.'], weight: 4 },
-  // Four plates
+  // Four plates. All four sides of one block is left out: a search found no way for four bodies to get there.
   { rows: ['****'], weight: 1 },
   { rows: ['**', '**'], weight: 3 },
   { rows: ['***', '*..'], weight: 3 },
   { rows: ['**.', '.**'], weight: 2 },
   { rows: ['***', '.*.'], weight: 2 },
-  { rows: ['.*.', '*#*', '.*.'], weight: 2 }, // hug the block
   { rows: ['.**', '*#.', '.*.'], weight: 3 },
   // Five plates
   { rows: ['***', '*..', '*..'], weight: 2 }, // the L in the concept picture
@@ -67,6 +66,16 @@ export function plateAllowed(grid: Grid, x: number, y: number): boolean {
   return t.kind === 'crumble' || t.state !== 'gone';
 }
 
+/**
+ * Can a crew really line up here? Around stripes and on ice, bodies stop where they want, not where you want:
+ * a search from fresh crews failed on one in ten patterns there before these two limits.
+ */
+function sensible(grid: Grid, cells: readonly Pos[]): boolean {
+  if (cells.filter((p) => grid.at(p.x, p.y)!.kind === 'ice').length > 1) return false;
+  const beside = (p: Pos) => [0, 1, 2, 3].some((d) => grid.at(p.x + DX[d], p.y + DY[d])?.kind === 'stripe');
+  return cells.filter(beside).length <= 2;
+}
+
 const centre = (c: readonly Pos[]): Pos => ({ x: c.reduce((a, p) => a + p.x, 0) / c.length, y: c.reduce((a, p) => a + p.y, 0) / c.length });
 
 export function pickPattern(grid: Grid, rng: Rng, ask: PatternAsk): Pos[] | null {
@@ -81,7 +90,7 @@ export function pickPattern(grid: Grid, rng: Rng, ask: PatternAsk): Pos[] | null
         for (let x = 0; x <= grid.w - s.w; x++) {
           if (!s.walls.every((p) => grid.isWall(x + p.x, y + p.y))) continue;
           const cells = s.plates.map((p) => ({ x: x + p.x, y: y + p.y }));
-          if (!cells.every((p) => plateAllowed(grid, p.x, p.y))) continue;
+          if (!cells.every((p) => plateAllowed(grid, p.x, p.y)) || !sensible(grid, cells)) continue;
           // A pattern never straddles the glass.
           if (grid.glassX !== null && cells.some((p) => grid.farSide(p.x) !== grid.farSide(cells[0].x))) continue;
           if (cells.some((p) => ask.taken.some((q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) < (strict ? 3 : 2)))) continue;
