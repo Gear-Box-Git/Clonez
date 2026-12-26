@@ -1,0 +1,96 @@
+/**
+ * Every number worth tuning lives here. Times are in seconds, distances in tiles.
+ * Values marked (page) come straight from the concept page.
+ */
+export const RULES = {
+  // --- Moving -------------------------------------------------------------
+  /** How long one hop takes in the air. */
+  hopTime: 0.14,
+  /** Time between hops while the stick is held. */
+  hopRepeat: 0.205,
+  /** Extra pause before the FIRST repeat, so a tap is always exactly one hop. */
+  hopFirstRepeat: 0.07,
+  /** A push made while the crew is busy is remembered this long. */
+  inputBuffer: 0.16,
+  /** When a HELD stick would walk a clone into a hole, the crew teeters this long first. A fresh push never waits. */
+  teeterTime: 0.24,
+
+  // --- Cloning ------------------------------------------------------------
+  /** Bodies per crew at the start (page: 1). */
+  startClones: 1,
+  /** Most bodies in one crew (page: 6). */
+  maxClones: 6,
+  /** Seconds to charge a new clone (page: 3). */
+  chargeTime: 3,
+  /** Extra seconds of charge for each body past the third. Keeps "always fill up" from being the only plan. */
+  chargePerExtra: 0.5,
+  /** A new clone is see-through for this long and cannot hold a plate yet. */
+  setTime: 0.45,
+
+  // --- Shoving ------------------------------------------------------------
+  shoveTime: 0.2,
+  shoveCooldown: 0.55,
+  /** How long a shoved clone takes to slide back one tile. */
+  shovedTime: 0.18,
+
+  // --- Falling ------------------------------------------------------------
+  /** The whole crew freezes in shock (page: 0.5). */
+  freezeTime: 0.5,
+  /** Wait before a wiped-out crew returns with one body (page: 2). */
+  respawnTime: 2,
+  /** A returning body cannot be shoved for this long. */
+  protectTime: 1.2,
+
+  // --- Patterns and scoring -----------------------------------------------
+  /** Patterns lit at once (page: 2). */
+  patterns: 2,
+  /** Seconds every plate must be covered (page: 1). */
+  holdTime: 1,
+  /** Points to win (page: 20). */
+  winScore: 20,
+  /** Match length in seconds (page: 240). */
+  matchTime: 240,
+  /** If the clock runs out on a tie, the next lock wins. After this long it is a shared win. */
+  overtime: 60,
+
+  // --- Arena rules ----------------------------------------------------------
+  /** Conveyor: seconds between belt steps, and how long a step takes. */
+  beltEvery: 1.5,
+  beltTime: 0.4,
+  /** Ice Tray: seconds per tile while sliding. */
+  iceStep: 0.085,
+  /** Crumble: landings a tile survives, shake before it drops, time until it grows back. */
+  crumbleHits: 4,
+  crumbleShake: 0.7,
+  crumbleRegrow: 9,
+
+  // --- Last crew standing ---------------------------------------------------
+  lastStartClones: 6,
+  /** Outer tiles start to drop after this long, then one ring step every shrinkEvery seconds. */
+  shrinkStart: 30,
+  shrinkEvery: 1.1,
+  shrinkWarn: 1.4,
+  /** Rounds a crew must win. */
+  lastRounds: 2,
+
+  // --- Copycat --------------------------------------------------------------
+  /** Everyone starts with this many look-alikes. */
+  copycatStartClones: 2,
+  /** Real colours flash for this long after a lock. */
+  revealTime: 1.3,
+};
+export type Rules = typeof RULES;
+
+export const TICK_RATE = 60;
+
+/** The four crews, in the order of the concept page. */
+export const CREWS = [
+  { name: 'Fins', color: '#1ba6e6', ui: '#0077b0', text: '#ffffff', pad: '#7fcbee' },
+  { name: 'Ears', color: '#ec1484', ui: '#d10f74', text: '#ffffff', pad: '#f79cca' },
+  { name: 'Bobbles', color: '#ffc21a', ui: '#ffcf00', text: '#15162a', pad: '#ffe08a' },
+  { name: 'Top Hats', color: '#1d1d22', ui: '#24242c', text: '#ffffff', pad: '#85859a' },
+] as const;
+
+export const PALETTE = {
+  plate: '#2dff7a', wall: '#ff5a36', tile: '#f1efea', pillar: '#c3c1cd', ink: '#15162a', yellow: '#ffcf00', copycat: '#b9a7e8',
+};

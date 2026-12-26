@@ -1,0 +1,600 @@
+import { RULES, TICK_RATE, type Rules } from '../config';
+import { Grid } from './grid';
+import { centre, pickPattern } from './patterns';
+import { Rng } from './rng';
+import { clonePlace, orderFor, resolveMoves, slideOrder } from './rules';
+import type { Clone, Crew, CrewInput, Dir, MatchOptions, MotionKind, Pattern, Pos, SimEvent } from './types';
+import { DX, DY, NO_INPUT, opposite } from './types';
+
+interface Control { prev: CrewInput; push: { dir: Dir; at: number } | null; nextHop: number; earliest: number; repeats: number; teetered: boolean; shoveReady: number; shovePush: number }
+
+/** How long a falling body stays around for drawing. */
+const FALL_SECONDS = 1.1;
+
+/**
+ * One match (or one round, or one puzzle attempt). No drawing, sound or clocks in here: call step() 60 times a second,
+ * read the public fields, and react to `events`, which holds what happened in the latest step.
+ */
+export class Sim {
+  readonly rules: Rules;
+  readonly grid: Grid;
+  readonly crews: Crew[] = [];
+  patterns: Pattern[] = [];
+  events: SimEvent[] = [];
+  tick = 0;
+  over = false;
+  winners: number[] = [];
+  overtime = false;
+  /** Next conveyor step. */
+  beltAt: number;
+  /** Tiles about to drop in the shrinking arena are 'shaking'. */
+  private shrinkQueue: Pos[][] = [];
+  private shrinkAt = 0;
+  private readonly rng: Rng;
+  private readonly control: Control[] = [];
+  private readonly occ = new Map<number, Clone>();
+  private readonly landings: { at: number; x: number; y: number }[] = [];
+  private readonly blame = new WeakMap<Clone, { crew: number; at: number }>();
+  private lastCentre: Pos | null = null;
+  private nextId = 1;
+  private nextPattern = 1;
+  private starterCount = 0;
+  private solvedAt = 0;
+
+  constructor(readonly options: MatchOptions) {
+    this.rules = { ...RULES, ...options.rules };
+    this.grid = new Grid(options.arena, this.rules.crumbleHits);
+    this.rng = new Rng(options.seed);
+    this.beltAt = this.ticks(this.rules.beltEvery);
+    const { mode, puzzle } = options;
+    options.looks.forEach((look, index) => {
+      this.crews.push({
+        index, look, clones: [], falling: [], score: 0, charge: 0, ready: false, facing: 1, aiming: false, aim: 0, ghost: null,
+        frozenUntil: 0, shoveStart: 0, shoveUntil: 0, cheerUntil: 0, teeterUntil: 0, respawnAt: null, out: false, revealUntil: 0,
+        budget: puzzle ? puzzle.budget : Infinity, lastOrder: null,
+        stats: { hops: 0, bumps: 0, clones: 0, shoves: 0, hits: 0, falls: 0, locks: 0, knockouts: 0, biggest: 0 },
+      });
+      this.control.push({ prev: NO_INPUT, push: null, nextHop: 0, earliest: 0, repeats: 0, teetered: false, shoveReady: 0, shovePush: -999 });
+    });
+    if (puzzle) {
+      for (const [x, y] of puzzle.start) this.addClone(this.crews[0], x, y, null);
+      this.patterns.push({ id: this.nextPattern++, cells: this.grid.plates.map((p) => ({ ...p })), lit: 0, holder: null, progress: 0 });
+    } else {
+      const spots = this.spawnSpots();
+      const count = mode === 'last' ? this.rules.lastStartClones : mode === 'copycat' ? this.rules.copycatStartClones : this.rules.startClones;
+      // Round-robin, so nobody's formation crowds out a neighbour.
+      for (let n = 0; n < count; n++) for (const c of this.crews) {
+        const p = this.nearestFree(spots[c.index]);
+        if (p) this.addClone(c, p.x, p.y, null);
+      }
+      if (mode === 'last') { this.planShrink(); this.shrinkAt = this.ticks(this.rules.shrinkStart); }
+      else for (let i = 0; i < this.rules.patterns; i++) this.lightPattern();
+    }
+    for (const c of this.crews) { c.stats.biggest = c.clones.length; for (const k of c.clones) k.setAt = 0; }
+    this.refreshFlags();
+  }
+
+  // ---- Reading the match ---------------------------------------------------
+  ticks(seconds: number): number { return Math.round(seconds * TICK_RATE); }
+  get time(): number { return this.tick / TICK_RATE; }
+  /** Seconds left on the clock (0 in overtime). Counts up in puzzles and Last crew standing. */
+  get clock(): number { return this.timed ? Math.max(0, this.rules.matchTime - this.time) : this.time; }
+  get timed(): boolean { return this.options.mode === 'classic' || this.options.mode === 'copycat'; }
+  cloneAt(x: number, y: number): Clone | null { return this.occ.get(this.key(x, y)) ?? null; }
+  frozen(c: Crew): boolean { return this.tick < c.frozenUntil; }
+  chargeSeconds(c: Crew): number { return this.rules.chargeTime + this.rules.chargePerExtra * Math.max(0, c.clones.length - 3); }
+
+  // ---- One step --------------------------------------------------------------
+  step(inputs: readonly CrewInput[]): SimEvent[] {
+    this.events = [];
+    if (this.over) return this.events;
+    this.tick++;
+    this.updateLandings();
+    this.updateTiles();
+    // Rotate who goes first, so no seat has an edge when two crews want the same tile.
+    const n = this.crews.length;
+    for (let k = 0; k < n; k++) { const i = (k + this.tick) % n; this.updateCrew(this.crews[i], inputs[i] ?? NO_INPUT); }
+    this.updateSlides();
+    this.updateBelts();
+    this.refreshFlags();
+    if (this.options.mode !== 'last') this.updatePatterns();
+    this.updateClock();
+    return this.events;
+  }
+
+  // ---- Crew orders -----------------------------------------------------------
+  private updateCrew(c: Crew, input: CrewInput): void {
+    const k = this.control[c.index], r = this.rules, t = this.tick;
+    const { prev } = k;
+    k.prev = { ...input };
+    c.falling = c.falling.filter((b) => t < b.motion.end);
+    const newPush = input.dir !== null && input.dir !== prev.dir;
+    if (newPush) { k.push = { dir: input.dir!, at: t }; k.repeats = 0; k.teetered = false; }
+    if (input.shove && !prev.shove) k.shovePush = t;
+    if (c.out) return;
+    if (c.respawnAt !== null) { if (t >= c.respawnAt) this.respawn(c); return; }
+    this.updateCharge(c);
+    if (this.frozen(c)) { c.aiming = false; c.ghost = null; k.repeats = 0; return; }
+
+    // Clone: with the stick held it stamps at once on that side. With the stick at rest, hold to aim, let go to stamp.
+    const pressed = input.clone && !prev.clone;
+    if (pressed && this.options.mode !== 'last') {
+      c.aim = input.dir ?? c.facing;
+      if (input.dir !== null) this.tryClone(c, input.dir);
+      else c.aiming = true;
+      k.push = null;
+      k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat));
+    } else if (c.aiming) {
+      if (input.dir !== null) { c.aim = input.dir; k.push = null; }
+      if (!input.clone) { c.aiming = false; this.tryClone(c, c.aim); k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat)); }
+    }
+    c.ghost = c.ready ? clonePlace(this.grid, c.clones, c.aiming ? c.aim : c.facing, this.rivalTest(c)) : null;
+
+    if (t - k.shovePush <= this.ticks(r.inputBuffer) && t >= k.shoveReady && t >= k.earliest) { k.shovePush = -999; this.shove(c, input.dir); return; }
+    if (c.aiming || t < c.shoveUntil) return;
+    // A fresh push may cut the repeat pause or a teeter short, but never the hop itself.
+    const fresh = k.push && t - k.push.at <= this.ticks(r.inputBuffer) ? k.push.dir : null;
+    if (t < (fresh === null ? k.nextHop : k.earliest)) return;
+    const dir = fresh ?? input.dir;
+    if (dir === null) { c.teeterUntil = 0; return; }
+    // A held stick that would lose someone makes the crew teeter first. Everyone can see it. Including, hopefully, you.
+    if (fresh === null && !k.teetered) {
+      const doomed = this.preview(c, dir);
+      if (doomed.length) {
+        k.teetered = true;
+        c.teeterUntil = t + this.ticks(r.teeterTime);
+        k.nextHop = c.teeterUntil;
+        this.events.push({ type: 'teeter', crew: c.index, clones: doomed });
+        return;
+      }
+    }
+    k.push = null;
+    k.teetered = false;
+    c.teeterUntil = 0;
+    this.hop(c, dir);
+    k.earliest = t + this.ticks(r.hopTime);
+    k.nextHop = t + this.ticks(r.hopRepeat + (k.repeats === 0 ? r.hopFirstRepeat : 0));
+    k.repeats++;
+  }
+
+  private preview(c: Crew, order: Dir): number[] {
+    const dirs = this.dirsFor(c, order);
+    const res = resolveMoves(this.grid, c.clones, dirs, this.rivalTest(c));
+    return c.clones.filter((_, i) => res[i].falls).map((b) => b.id);
+  }
+
+  private dirsFor(c: Crew, order: Dir): (Dir | null)[] {
+    return c.clones.map((b, i) => (b.sliding !== null ? null : orderFor(this.grid, c.clones, i, order, c.lastOrder)));
+  }
+
+  private hop(c: Crew, order: Dir): void {
+    const dirs = this.dirsFor(c, order);
+    const res = resolveMoves(this.grid, c.clones, dirs, this.rivalTest(c));
+    const bodies = [...c.clones];
+    const dur = this.rules.hopTime;
+    c.facing = order;
+    c.lastOrder = order;
+    let moved = 0, blocked = 0;
+    for (const b of bodies) this.lift(b);
+    const doomed: Clone[] = [];
+    bodies.forEach((b, i) => {
+      const d = dirs[i];
+      if (d === null) { this.place(b); return; }
+      b.facing = d;
+      if (!res[i].moves) {
+        blocked++;
+        this.place(b);
+        this.move(b, 'bump', b.x, b.y, d, dur);
+        this.events.push({ type: 'bump', crew: c.index, clone: b.id, x: b.x + DX[d], y: b.y + DY[d], dir: d, into: res[i].by! });
+        return;
+      }
+      moved++;
+      if (res[i].falls) { doomed.push(b); return; }
+      this.move(b, 'hop', b.x + DX[d], b.y + DY[d], d, dur);
+      this.place(b);
+      this.arrive(b, d, dur);
+    });
+    c.stats.hops++;
+    if (blocked) c.stats.bumps++;
+    this.events.push({ type: 'hop', crew: c.index, dir: order, moved, blocked });
+    for (const b of doomed) this.fall(b, b.facing, null, dur);
+  }
+
+  private tryClone(c: Crew, dir: Dir): void {
+    const fail = (reason: 'charging' | 'blocked' | 'full') => this.events.push({ type: 'cloneFail', crew: c.index, reason });
+    if (c.clones.length >= this.rules.maxClones || c.budget <= 0) return void fail('full');
+    if (!c.ready) return void fail('charging');
+    const p = clonePlace(this.grid, c.clones, dir, this.rivalTest(c));
+    if (!p) return void fail('blocked');
+    const parent = c.clones[c.clones.length - 1];
+    c.facing = dir;
+    const b = this.addClone(c, p.x, p.y, parent);
+    c.charge = 0;
+    c.ready = false;
+    c.budget--;
+    c.stats.clones++;
+    c.stats.biggest = Math.max(c.stats.biggest, c.clones.length);
+    if (this.options.puzzle && c.budget > 0) { c.charge = 1; c.ready = true; }
+    this.landings.push({ at: this.tick, x: p.x, y: p.y });
+    this.events.push({ type: 'clone', crew: c.index, clone: b.id, x: p.x, y: p.y, dir, count: c.clones.length });
+  }
+
+  private shove(c: Crew, pointed: Dir | null): void {
+    const r = this.rules, t = this.tick;
+    const k = this.control[c.index];
+    if (pointed !== null) {
+      c.facing = pointed;
+      c.clones.forEach((b, i) => { b.facing = orderFor(this.grid, c.clones, i, pointed, c.lastOrder) ?? b.facing; });
+    }
+    c.shoveStart = t;
+    c.shoveUntil = t + this.ticks(r.shoveTime);
+    k.shoveReady = t + this.ticks(r.shoveCooldown);
+    k.push = null;
+    c.stats.shoves++;
+    let hits = 0;
+    for (const b of [...c.clones]) {
+      const f = b.facing;
+      const own = (x: number, y: number) => { const o = this.cloneAt(x, y); return o && o.crew === c.index ? o : null; };
+      if (own(b.x + DX[f], b.y + DY[f]) || this.grid.glass(b.x, b.y, f)) continue;
+      // Bodies in line behind add their weight.
+      let force = 1;
+      for (let x = b.x, y = b.y; ; force++) {
+        if (this.grid.glass(x, y, opposite(f))) break;
+        x -= DX[f]; y -= DY[f];
+        const o = own(x, y);
+        if (!o || o.facing !== f) break;
+      }
+      const line: Clone[] = [];
+      let x = b.x + DX[f], y = b.y + DY[f], stuck = false;
+      for (let o = this.cloneAt(x, y); o; o = this.cloneAt(x, y)) {
+        if (o.crew === c.index || t < o.protectedUntil || this.grid.glass(x, y, f)) { stuck = true; break; }
+        line.push(o);
+        x += DX[f]; y += DY[f];
+      }
+      if (!line.length || stuck || line.length > force || this.grid.isWall(x, y)) continue;
+      for (const o of line.reverse()) {
+        this.blame.set(o, { crew: c.index, at: t });
+        this.events.push({ type: 'shoved', crew: o.crew, by: c.index, clone: o.id, dir: f });
+        hits++;
+        const tx = o.x + DX[f], ty = o.y + DY[f];
+        this.lift(o);
+        if (this.grid.isVoid(tx, ty)) { this.fall(o, f, c.index, r.shovedTime); continue; }
+        this.move(o, 'shoved', tx, ty, f, r.shovedTime);
+        this.place(o);
+        this.arrive(o, f, r.shovedTime);
+      }
+    }
+    c.stats.hits += hits;
+    this.events.push({ type: 'shove', crew: c.index, hits });
+  }
+
+  private updateCharge(c: Crew): void {
+    if (this.options.mode === 'last' || c.ready) return;
+    if (c.budget <= 0 || c.clones.length >= this.rules.maxClones) { c.charge = 0; return; }
+    c.charge = this.options.puzzle ? 1 : Math.min(1, c.charge + 1 / this.ticks(this.chargeSeconds(c)));
+    if (c.charge >= 1 - 1e-9) { c.charge = 1; c.ready = true; this.events.push({ type: 'ready', crew: c.index }); }
+  }
+
+  // ---- Bodies ------------------------------------------------------------------
+  private key(x: number, y: number): number { return (y + 2) * 64 + x + 2; }
+  private lift(b: Clone): void { if (this.occ.get(this.key(b.x, b.y)) === b) this.occ.delete(this.key(b.x, b.y)); }
+  private place(b: Clone): void { this.occ.set(this.key(b.x, b.y), b); }
+  private rivalTest(c: Crew): (x: number, y: number) => boolean {
+    return (x, y) => { const o = this.cloneAt(x, y); return !!o && o.crew !== c.index; };
+  }
+
+  private move(b: Clone, kind: MotionKind, tx: number, ty: number, dir: Dir, seconds: number): void {
+    b.motion = { kind, fx: b.x, fy: b.y, tx, ty, start: this.tick, end: this.tick + this.ticks(seconds), dir };
+    b.x = tx;
+    b.y = ty;
+  }
+
+  /** Called when a body has started moving onto a tile: ice carries it on, crumbling tiles count the landing. */
+  private arrive(b: Clone, dir: Dir, seconds: number): void {
+    const tile = this.grid.at(b.x, b.y);
+    const at = this.tick + this.ticks(seconds);
+    b.sliding = tile?.kind === 'ice' ? dir : null;
+    b.slideNext = at;
+    if (tile?.kind === 'crumble') this.landings.push({ at, x: b.x, y: b.y });
+  }
+
+  private addClone(c: Crew, x: number, y: number, parent: Clone | null): Clone {
+    const b: Clone = {
+      id: this.nextId++, crew: c.index, x: parent?.x ?? x, y: parent?.y ?? y, facing: parent?.facing ?? c.facing, born: this.tick,
+      setAt: this.tick + this.ticks(this.rules.setTime), motion: null!, sliding: null, slideNext: 0, mirrored: false, onStripe: false,
+      echo: null, protectedUntil: 0,
+    };
+    this.move(b, 'spawn', x, y, b.facing, this.rules.setTime);
+    c.clones.push(b);
+    this.place(b);
+    return b;
+  }
+
+  private fall(b: Clone, dir: Dir, by: number | null, hopSeconds: number): void {
+    const c = this.crews[b.crew], r = this.rules;
+    const seen = this.blame.get(b);
+    if (by === null && seen && this.tick - seen.at < this.ticks(1)) by = seen.crew;
+    c.clones.splice(c.clones.indexOf(b), 1);
+    this.lift(b);
+    const over = this.grid.isVoid(b.x, b.y);
+    this.move(b, 'fall', b.x + (over ? 0 : DX[dir]), b.y + (over ? 0 : DY[dir]), dir, hopSeconds + FALL_SECONDS);
+    b.sliding = null;
+    c.falling.push(b);
+    c.stats.falls++;
+    if (by !== null) this.crews[by].stats.knockouts++;
+    c.frozenUntil = Math.max(c.frozenUntil, this.tick + this.ticks(hopSeconds + r.freezeTime));
+    c.aiming = false;
+    c.ghost = null;
+    this.control[c.index].push = null;
+    this.events.push({ type: 'fall', crew: c.index, clone: b.id, x: b.x, y: b.y, by, left: c.clones.length });
+    if (c.clones.length) return;
+    c.charge = 0;
+    c.ready = false;
+    c.lastOrder = null;
+    this.events.push({ type: 'wipe', crew: c.index });
+    if (this.options.mode === 'last') {
+      c.out = true;
+      this.events.push({ type: 'out', crew: c.index, place: this.crews.filter((o) => !o.out).length + 1 });
+    } else if (!this.options.puzzle) c.respawnAt = this.tick + this.ticks(r.respawnTime);
+  }
+
+  private respawn(c: Crew): void {
+    const p = this.nearestFree(this.spawnSpots()[c.index]);
+    if (!p) return;
+    c.respawnAt = null;
+    c.frozenUntil = 0;
+    const b = this.addClone(c, p.x, p.y, null);
+    b.protectedUntil = this.tick + this.ticks(this.rules.protectTime);
+    b.setAt = this.tick;
+    this.events.push({ type: 'respawn', crew: c.index, x: p.x, y: p.y });
+  }
+
+  private spawnSpots(): Pos[] {
+    const s = this.grid.spawns;
+    // Two crews start in opposite corners.
+    return this.crews.length === 2 ? [s[0], s[2]] : s;
+  }
+
+  private nearestFree(from: Pos): Pos | null {
+    let best: Pos | null = null, bd = Infinity;
+    for (let y = 0; y < this.grid.h; y++) for (let x = 0; x < this.grid.w; x++) {
+      const t = this.grid.at(x, y)!;
+      if (!this.grid.isFloor(x, y) || t.state !== 'solid' || t.kind === 'ice' || t.kind === 'belt' || this.cloneAt(x, y)) continue;
+      if (this.grid.farSide(x) !== this.grid.farSide(from.x)) continue;
+      const d = Math.hypot(x - from.x, y - from.y) + (this.patterns.some((p) => p.cells.some((q) => q.x === x && q.y === y)) ? 3 : 0);
+      if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return best;
+  }
+
+  private refreshFlags(): void {
+    for (const c of this.crews) for (const b of c.clones) {
+      b.mirrored = this.grid.glassX !== null && this.grid.farSide(b.x) !== this.grid.farSide(c.clones[0].x);
+      b.onStripe = this.grid.at(b.x, b.y)?.kind === 'stripe';
+      b.echo = b.onStripe ? c.lastOrder : null;
+    }
+  }
+
+  // ---- Floor -------------------------------------------------------------------
+  private updateLandings(): void {
+    for (let i = this.landings.length - 1; i >= 0; i--) {
+      const l = this.landings[i];
+      if (this.tick < l.at) continue;
+      this.landings.splice(i, 1);
+      const t = this.grid.at(l.x, l.y);
+      if (!t || t.kind !== 'crumble' || t.state !== 'solid' || this.isLit(l.x, l.y)) continue;
+      t.hp--;
+      this.events.push({ type: 'crack', x: l.x, y: l.y, hp: t.hp });
+      if (t.hp <= 0) this.shake(l.x, l.y);
+    }
+  }
+
+  private shake(x: number, y: number): void {
+    const t = this.grid.at(x, y)!;
+    t.state = 'shaking';
+    t.since = this.tick;
+    this.events.push({ type: 'shake', x, y });
+  }
+
+  private updateTiles(): void {
+    const last = this.options.mode === 'last';
+    const shake = this.ticks(last ? this.rules.shrinkWarn : this.rules.crumbleShake);
+    if (last && this.tick >= this.shrinkAt && this.shrinkQueue.length) {
+      this.shrinkAt = this.tick + this.ticks(this.rules.shrinkEvery);
+      for (const p of this.shrinkQueue.shift()!) {
+        const t = this.grid.at(p.x, p.y)!;
+        if (t.state === 'gone') t.hp = -1; // never grows back
+        else { this.shake(p.x, p.y); t.hp = -1; }
+      }
+    }
+    for (let y = 0; y < this.grid.h; y++) for (let x = 0; x < this.grid.w; x++) {
+      const t = this.grid.at(x, y)!;
+      if (t.state === 'shaking' && this.tick - t.since >= (t.hp < 0 ? shake : this.ticks(this.rules.crumbleShake))) {
+        t.state = 'gone';
+        t.since = this.tick;
+        this.events.push({ type: 'drop', x, y });
+        const b = this.cloneAt(x, y);
+        if (b) this.fall(b, b.facing, null, 0);
+      } else if (t.state === 'gone' && t.kind === 'crumble' && t.hp >= 0 && this.tick - t.since >= this.ticks(this.rules.crumbleRegrow)) this.restore(x, y);
+    }
+  }
+
+  private restore(x: number, y: number): void {
+    const t = this.grid.at(x, y)!;
+    t.hp = this.rules.crumbleHits;
+    if (t.state === 'gone') this.events.push({ type: 'return', x, y });
+    t.state = 'solid';
+    t.since = this.tick;
+  }
+
+  private planShrink(): void {
+    const { w, h } = this.grid;
+    const cells: (Pos & { ring: number; a: number })[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (this.grid.at(x, y)!.kind === 'hole') continue;
+      cells.push({ x, y, ring: Math.min(x, y, w - 1 - x, h - 1 - y), a: (Math.atan2(y - (h - 1) / 2, x - (w - 1) / 2) + Math.PI * 2) % Math.PI });
+    }
+    cells.sort((p, q) => p.ring - q.ring || p.a - q.a);
+    // Opposite tiles go together, so no corner is luckier than another.
+    for (let i = 0; i < cells.length; i += 2) this.shrinkQueue.push(cells.slice(i, i + 2));
+  }
+
+  private updateSlides(): void {
+    const all: Clone[] = [];
+    for (const c of this.crews) for (const b of c.clones) if (b.sliding !== null && this.tick >= b.slideNext) all.push(b);
+    if (!all.length) return;
+    for (const i of slideOrder(all, all.map((b) => b.sliding))) {
+      const b = all[i], d = b.sliding!;
+      if (d === null) continue;
+      const tx = b.x + DX[d], ty = b.y + DY[d];
+      if (this.grid.wallAhead(b.x, b.y, d)) { this.stopSlide(b, d); continue; }
+      const o = this.cloneAt(tx, ty);
+      if (o) {
+        if (o.sliding === d) continue; // follow it next step
+        this.stopSlide(b, d);
+        // Billiards: a rival resting on ice takes the momentum.
+        if (o.crew !== b.crew && this.grid.at(tx, ty)!.kind === 'ice' && o.sliding === null && this.tick >= o.protectedUntil) {
+          o.sliding = d;
+          o.slideNext = this.tick + 2;
+          this.blame.set(o, { crew: b.crew, at: this.tick });
+          this.events.push({ type: 'shoved', crew: o.crew, by: b.crew, clone: o.id, dir: d });
+        }
+        continue;
+      }
+      if (this.grid.isVoid(tx, ty)) { this.fall(b, d, null, this.rules.iceStep); continue; }
+      this.lift(b);
+      this.move(b, 'slide', tx, ty, d, this.rules.iceStep);
+      this.place(b);
+      b.slideNext = this.tick + this.ticks(this.rules.iceStep);
+      const kind = this.grid.at(tx, ty)!.kind;
+      if (kind !== 'ice') b.sliding = null;
+      if (kind === 'crumble') this.landings.push({ at: b.slideNext, x: tx, y: ty });
+    }
+  }
+
+  private stopSlide(b: Clone, d: Dir): void {
+    b.sliding = null;
+    this.move(b, 'bump', b.x, b.y, d, this.rules.hopTime);
+    this.events.push({ type: 'slideHit', x: b.x + DX[d], y: b.y + DY[d] });
+  }
+
+  private updateBelts(): void {
+    if (this.tick < this.beltAt) return;
+    this.beltAt = this.tick + this.ticks(this.rules.beltEvery);
+    if (!this.grid.tiles.some((t) => t.kind === 'belt')) return;
+    this.events.push({ type: 'belt' });
+    const all = this.crews.flatMap((c) => c.clones);
+    const dirs = all.map((b) => { const t = this.grid.at(b.x, b.y)!; return t.kind === 'belt' ? t.dir : null; });
+    // To a belt everyone is cargo, so all crews resolve together.
+    const res = resolveMoves(this.grid, all, dirs, () => false);
+    const moving = all.filter((_, i) => res[i].moves);
+    for (const b of moving) this.lift(b);
+    all.forEach((b, i) => {
+      if (!res[i].moves) return;
+      const d = dirs[i]!;
+      if (res[i].falls) { this.fall(b, d, null, this.rules.beltTime); return; }
+      this.move(b, 'belt', b.x + DX[d], b.y + DY[d], d, this.rules.beltTime);
+      this.place(b);
+    });
+  }
+
+  // ---- Patterns and score --------------------------------------------------------
+  private isLit(x: number, y: number): boolean { return this.patterns.some((p) => p.cells.some((q) => q.x === x && q.y === y)); }
+
+  private lightPattern(): void {
+    const bodies = this.crews.flatMap((c) => c.clones);
+    const taken = this.patterns.flatMap((p) => p.cells);
+    let cells: Pos[] | null = null;
+    if (this.starterCount < 2) {
+      // The first patterns sit right beside a wall that solves them.
+      const free = this.options.arena.starters.map((s) => s.map(([x, y]) => ({ x, y }))).filter((s) => !s.some((p) => taken.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 2)));
+      if (free.length) cells = this.rng.pick(free);
+      this.starterCount++;
+    }
+    cells ??= pickPattern(this.grid, this.rng, {
+      taken, avoid: this.lastCentre, bodies, growth: this.overtime ? 0 : Math.min(1, this.time / 60), maxPlates: Math.min(5, this.rules.maxClones),
+    });
+    if (!cells) return;
+    for (const p of cells) if (this.grid.at(p.x, p.y)!.kind === 'crumble') this.restore(p.x, p.y);
+    const p: Pattern = { id: this.nextPattern++, cells, lit: this.tick, holder: null, progress: 0 };
+    this.patterns.push(p);
+    this.events.push({ type: 'lit', pattern: p.id, cells });
+  }
+
+  private updatePatterns(): void {
+    for (const p of [...this.patterns]) {
+      let holder: number | null = null;
+      for (const q of p.cells) {
+        const b = this.cloneAt(q.x, q.y);
+        if (!b || this.tick < b.setAt || (holder !== null && holder !== b.crew)) { holder = null; break; }
+        holder = b.crew;
+      }
+      if (holder !== p.holder) {
+        if (p.holder !== null) this.events.push({ type: 'break', crew: p.holder, pattern: p.id, progress: p.progress });
+        p.holder = holder;
+        p.progress = 0;
+        if (holder !== null) this.events.push({ type: 'hold', crew: holder, pattern: p.id });
+      }
+      if (holder === null) continue;
+      p.progress = Math.min(1, p.progress + 1 / this.ticks(this.rules.holdTime));
+      if (p.progress >= 1 - 1e-9) this.lock(p, this.crews[holder]);
+      if (this.over) return;
+    }
+    while (!this.options.puzzle && this.patterns.length < (this.overtime ? 1 : this.rules.patterns)) {
+      const before = this.patterns.length;
+      this.lightPattern();
+      if (this.patterns.length === before) break;
+    }
+  }
+
+  private lock(p: Pattern, c: Crew): void {
+    this.patterns.splice(this.patterns.indexOf(p), 1);
+    this.lastCentre = centre(p.cells);
+    const points = p.cells.length;
+    c.score += points;
+    c.stats.locks++;
+    c.cheerUntil = this.tick + this.ticks(0.9);
+    c.revealUntil = this.tick + this.ticks(this.rules.revealTime);
+    this.events.push({ type: 'lock', crew: c.index, pattern: p.id, points, cells: p.cells, total: c.score });
+    if (this.options.puzzle) { this.events.push({ type: 'solved' }); this.finish([c.index]); }
+    else if (this.overtime || c.score >= this.rules.winScore) this.finish([c.index]);
+  }
+
+  private updateClock(): void {
+    if (this.over) return;
+    if (this.options.puzzle) {
+      const c = this.crews[0];
+      // Losing a body ends the attempt once everyone has had a good look at it.
+      if (c.stats.falls && !this.solvedAt) this.solvedAt = this.tick + this.ticks(0.9);
+      if (this.solvedAt && this.tick >= this.solvedAt) { this.events.push({ type: 'failed' }); this.finish([]); }
+      return;
+    }
+    if (this.options.mode === 'last') {
+      const alive = this.crews.filter((c) => !c.out);
+      if (alive.length <= 1) this.finish(alive.map((c) => c.index));
+      return;
+    }
+    const left = this.ticks(this.rules.matchTime) - this.tick;
+    if (left > 0) {
+      const s = left / TICK_RATE;
+      if (Number.isInteger(s) && (s <= 10 || s === 60 || s === 30)) this.events.push({ type: 'clock', seconds: s });
+      return;
+    }
+    const best = Math.max(...this.crews.map((c) => c.score));
+    const top = this.crews.filter((c) => c.score === best).map((c) => c.index);
+    if (top.length === 1 || left <= -this.ticks(this.rules.overtime)) this.finish(top);
+    else if (!this.overtime) {
+      this.overtime = true;
+      // One pattern left. Next lock takes it all.
+      this.patterns.sort((a, b) => b.progress - a.progress).splice(1);
+      this.events.push({ type: 'overtime' });
+    }
+  }
+
+  private finish(winners: number[]): void {
+    this.over = true;
+    this.winners = winners;
+    for (const w of winners) this.crews[w].cheerUntil = Infinity;
+    this.events.push({ type: 'end', winners });
+  }
+}
