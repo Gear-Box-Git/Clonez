@@ -78,11 +78,14 @@ async function main(): Promise<void> {
   const began = Date.now();
   const list = (s: string) => s.split(',').filter(Boolean);
   const arenas = list(arg('arenas', ARENAS.map((a) => a.id).join())), modes = list(arg('modes', 'classic,copycat,last')) as Mode[];
-  const counts = list(arg('crews', '2,3,4')).map(Number), seeds = +arg('seeds', '6'), first = +arg('from', '1');
+  const counts = list(arg('crews', '2,3,4')).map(Number), seeds = +arg('seeds', '2'), first = +arg('from', '1');
   const levels = list(arg('levels', 'normal')) as BotLevel[], caps = list(arg('caps', '')).map(Number);
   const rules = Object.fromEntries(list(arg('rules', '')).map((r) => { const [k, v] = r.split('='); if (!(k in RULES)) throw new Error('No such rule: ' + k); return [k, +v]; }));
   const jobs: Job[] = [];
   for (let seed = first; seed < first + seeds; seed++) for (const mode of modes) for (const crews of counts) for (const arena of arenas) jobs.push({ arena, mode, crews, seed, levels, caps, rules });
+
+  // Mixed up, or one worker gets all the slow arenas.
+  jobs.sort((a, b) => ((a.seed * 7 + arenas.indexOf(a.arena) * 5 + a.crews * 11) % 17) - ((b.seed * 7 + arenas.indexOf(b.arena) * 5 + b.crews * 11) % 17));
 
   const workers = Math.min(3, Math.max(1, +arg('workers', '3')));
   const results: Result[] = [];
@@ -119,7 +122,7 @@ async function main(): Promise<void> {
     }
     const ends = (['score', 'clock', 'overtime', 'shared'] as const).map((e) => `${pct(avg(rs, (r) => +(r.end === e)))}`).join('');
     console.log(`${name.padEnd(10)} ${time} ends${ends}  top ${num(avg(rs, (r) => r.top), 0, 2)} gap ${num(avg(rs, (r) => r.gap), 0, 2)}  /min: locks ${num(perMinute(rs, (r) => r.locks), 1, 4)} falls ${num(perMinute(rs, (r) => r.falls), 1, 4)} knocked ${num(perMinute(rs, (r) => r.knocks), 1, 4)} shoves ${num(perMinute(rs, (r) => r.shoves), 0, 3)} bumps ${num(perMinute(rs, (r) => r.bumps), 0, 3)}  crew ${num(avg(rs, (r) => r.sizes), 1, 3)} max ${num(avg(rs, (r) => r.biggest), 1, 3)}  special ${special}  corners ${corners(rs)}`);
-    if (name === 'ALL') console.log(`${' '.repeat(11)}locks by crew size  ${share(sum(rs, (r) => r.bySize), 1)}   by plates  ${share(sum(rs, (r) => r.plates), 3)}`);
+    if (name === 'ALL') console.log(`${' '.repeat(11)}locks by crew size  ${share(sum(rs, (r) => r.bySize), 1)}   by plates  ${share(sum(rs, (r) => r.plates), 3)}   lasting 2-4 min ${pct(avg(rs, (r) => +(r.seconds >= 120 && r.seconds <= 240)))}, shorter ${pct(avg(rs, (r) => +(r.seconds < 120)))}`);
   };
   for (const mode of modes) {
     const m = results.filter((r) => r.mode === mode);

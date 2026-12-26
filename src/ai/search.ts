@@ -27,6 +27,8 @@ export interface Ask {
   weight: number;
   /** Randomness in where to go when no full plan is found, so a stuck crew tries somewhere else. */
   wander: number;
+  /** Direction tried first. Always starting with "right" would favour the crews on the left. */
+  turn: number;
 }
 /** 0-3 hop, 4-7 clone in direction a - 4. */
 export interface PlanStep { a: number; cells: number[] }
@@ -111,7 +113,8 @@ export class Search {
       if (depth >= ask.maxDepth) continue;
       // Rivals are in the way now, but not for long: only the first few hops plan around them.
       board.crowded = depth < 3;
-      for (let d = 0; d < 4; d++) {
+      for (let e = 0; e < 4; e++) {
+        const d = (e + ask.turn) & 3;
         const lost = board.step(cells, at, n, d, this.prev[i], out);
         if (!lost) { this.child(i, n, d, d, this.g[i] + 1, this.t[i] + 1, this.ready[i], depth); continue; }
         // A crew that is spread over half the arena cannot turn without dropping someone. Sometimes that is the price.
@@ -123,7 +126,8 @@ export class Search {
       if (n >= ask.cap) continue;
       const wait = Math.max(this.t[i], this.ready[i]);
       if (wait - this.t[i] > 14) continue;
-      for (let d = 0; d < 4; d++) {
+      for (let e = 0; e < 4; e++) {
+        const d = (e + ask.turn) & 3;
         const c = board.clone(cells, at, n, d);
         if (!c || board.shaky[c]) continue;
         for (let k = 0; k < n; k++) out[k] = cells[at + k];

@@ -225,7 +225,7 @@ export class Bot {
     this.planBoard.look(sim, this.crew);
     this.search.start(this.planBoard, {
       cells, prev, targets, cap, readyIn: me.ready ? 0 : ((1 - me.charge) * seconds * TICK_RATE) / pace, recharge: (seconds * TICK_RATE) / pace,
-      beltIn: (sim.beltAt - t) / pace, beltEvery: (sim.rules.beltEvery * TICK_RATE) / pace, limit: Math.min(8000, habits.nodes * (1 + this.failed)), maxDepth: habits.depth, fallFee: habits.fee, weight: habits.weight, wander: this.failed * 1.2,
+      beltIn: (sim.beltAt - t) / pace, beltEvery: (sim.rules.beltEvery * TICK_RATE) / pace, limit: Math.min(8000, habits.nodes * (1 + this.failed)), maxDepth: habits.depth, fallFee: habits.fee, weight: habits.weight, wander: this.failed * 1.2, turn: this.rng.int(4),
     });
     this.searching = true;
     // A new picture takes a moment to read; picking up an interrupted plan is quick.

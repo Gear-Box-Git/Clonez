@@ -23,6 +23,8 @@ export const RULES = {
   /** Seconds to charge a new clone (page: 3). */
   chargeTime: 3,
   /** Extra seconds of charge for each body past the third. Keeps "always fill up" from being the only plan. */
+  // Crews do fill up (over half of all locks are made with six), but six is not the best plan: with a limit per crew, 6 against 4
+  // wins about 60%, and 6 against 5 a bit under half, because big crews turn slowly and drop more. So no extra brake is needed.
   chargePerExtra: 0.5,
   /** A new clone is see-through for this long and cannot hold a plate yet. */
   setTime: 0.45,
@@ -46,8 +48,11 @@ export const RULES = {
   patterns: 2,
   /** Seconds every plate must be covered (page: 1). */
   holdTime: 1,
-  /** Points to win (page: 20). */
-  winScore: 20,
+  /**
+   * Points to win (page: 20). At 20 only 54% of normal computer matches lasted 2-4 minutes and two crews were done in 99 s.
+   * At 25, 77% did, but over half of the four-crew matches ran into the clock. 23 is the middle way.
+   */
+  winScore: 23,
   /** Match length in seconds (page: 240). */
   matchTime: 240,
   /** If the clock runs out on a tie, the next lock wins. After this long it is a shared win. */
