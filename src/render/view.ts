@@ -79,6 +79,9 @@ export class GameView {
   private confettiAt = 0;
   private readonly camBase = new THREE.Vector3(0, 14, 10);
   private readonly camLook = new THREE.Vector3();
+  /** Seconds since the match ended. The sim has stopped, but whoever was falling must still land in the picture. */
+  private after = 0;
+  private readonly focus = new THREE.Vector3();
   private safe = { top: 0.79, bottom: -0.95, side: 0.95 };
   /** How far the picture has been simplified to keep up: 0 is full detail. */
   private easing = 0;
@@ -150,6 +153,7 @@ export class GameView {
     this.pads = []; this.beams = []; this.bits = [];
     this.shakeAmount = 0;
     this.confettiAt = 0;
+    this.after = 0;
     const back = new THREE.Color(sim.options.arena.background);
     this.scene.background = back;
     this.floor = new Floor(sim, back);
@@ -325,7 +329,8 @@ export class GameView {
     dt = Math.min(dt, 0.05);
     this.time += dt;
     this.frameNo++;
-    const now = sim.tick + alpha;
+    if (sim.over) this.after += dt;
+    const now = sim.over ? sim.tick + this.after * 60 : sim.tick + alpha;
     this.floor.update(dt, this.time, now);
     this.crowd.begin();
     this.updateActors(sim, now, dt);
@@ -343,6 +348,24 @@ export class GameView {
     const k = this.shakeAmount;
     this.camera.position.copy(this.camBase).add(this.v.set(Math.sin(this.time * 71) * k, Math.sin(this.time * 57 + 1) * k, 0));
     this.camera.lookAt(this.camLook);
+    this.closeUp(sim);
+  }
+
+  /** When a match ends the camera glides in on the winners, dancing. */
+  private closeUp(sim: Sim): void {
+    const wait = sim.options.mode === 'copycat' ? 1.1 : 0.55;
+    if (!sim.over || this.after < wait || sim.options.puzzle || this.opts.reducedMotion) return;
+    const all = sim.winners.flatMap((w) => sim.crews[w].clones);
+    if (!all.length) return;
+    const xs = all.map((b) => this.wx(b.x)), zs = all.map((b) => this.wz(b.y));
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    const near = Math.min(1, Math.max(0.48, 0.3 + Math.max((x1 - x0) / sim.grid.w, (z1 - z0) / sim.grid.h * 1.15) * 0.85));
+    // The spot a bit above the middle of the screen, on the floor, seen from the normal camera. Slide it onto the winners.
+    this.camera.updateMatrixWorld();
+    const ray = this.v.set(0, 0.12, 0.5).unproject(this.camera).sub(this.camera.position);
+    this.focus.copy(ray).multiplyScalar((0.5 - this.camera.position.y) / ray.y).multiplyScalar(-near).add(this.s.set((x0 + x1) / 2, 0.5, (z0 + z1) / 2));
+    const t = clamp01((this.after - wait) / 0.9);
+    this.camera.position.lerp(this.focus, t * t * (3 - 2 * t));
   }
 
   private lookOf(c: Crew, now: number): number { return this.secret(this.sim!) && now >= c.revealUntil ? MYSTERY : c.look; }

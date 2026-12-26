@@ -27,6 +27,8 @@ export class MatchScreen implements Screen {
   readonly wins: number[];
   readonly stats: Stats[];
   private card: HTMLElement | null = null;
+  private fitted = '';
+  get arena(): string { return this.setup.arena; }
 
   constructor(readonly app: App, readonly setup: MatchSetup) {
     let p = 0;
@@ -45,9 +47,11 @@ export class MatchScreen implements Screen {
     app.view.load(this.sim);
     this.hud = new Hud(app.view, this.sim, this.tags, setup.mode === 'last' ? this.wins : null, this.sim.rules.lastRounds);
     this.el.replaceChildren(this.hud.el);
+    this.fitted = '';
     this.phase = 'intro';
     this.count = 4;
-    this.timer = first ? 1.9 : 0.5;
+    this.timer = first ? 1.9 : 1.1;
+    if (!first) this.hud.shout(`Round ${this.wins.reduce((a, b) => a + b, 1)}`, 1);
     if (first) {
       const a = arenaById(setup.arena);
       this.card = h('div.introcard', null, h('h2', null, a.name), h('p', null, a.rule),
@@ -67,6 +71,7 @@ export class MatchScreen implements Screen {
 
   update(dt: number): void {
     const { app, sim } = this;
+    this.fit();
     if (app.covered) return;
     if (this.phase === 'intro') {
       app.steps(() => {});
@@ -104,18 +109,31 @@ export class MatchScreen implements Screen {
     this.hud.update(sim, dt);
   }
 
+  /** The board starts right below the score bar, however the window is shaped. */
+  private fit(): void {
+    const key = `${innerWidth}x${innerHeight}`;
+    if (key === this.fitted || !this.el.isConnected) return;
+    this.fitted = key;
+    this.app.view.setSafeArea(1 - (2 * (this.hud.bottom() + innerHeight * 0.012)) / innerHeight, -0.95);
+    if (this.phase === 'intro' && this.count < 4 && this.setup.mode !== 'copycat') this.hud.tags(this.sim, this.tags);
+  }
+
   private react(events: readonly SimEvent[]): void {
     const { sim, hud } = this;
     const buzz = (crew: number, power: number, ms: number) => { const d = this.setup.seats[crew].device; if (d) this.app.devices.rumble(d, power, ms); };
+    let waved = false;
     for (const e of events) {
       if (e.type === 'lock') {
         const c = e.cells.reduce((a, p) => ({ x: a.x + p.x / e.cells.length, y: a.y + p.y / e.cells.length }), { x: 0, y: 0 });
-        hud.pop(c.x, c.y, `+${e.points}`, sim.crews[e.crew].look);
-        hud.sticker(`Locked! +${e.points}`);
+        hud.score(c.x, c.y, e.points, e.crew, sim.crews[e.crew].look);
         buzz(e.crew, 0.5, 180);
-      } else if (e.type === 'fall') buzz(e.crew, 0.8, 220);
+      } else if (e.type === 'fall') {
+        buzz(e.crew, 0.8, 220);
+        // Copycat: a rival's colour here would give both crews away.
+        if (e.by !== null && !waved && this.setup.mode !== 'copycat') { waved = true; hud.pop(e.x, e.y, 'Bye!', sim.crews[e.by].look); }
+      } else if (e.type === 'wipe' && this.setup.mode === 'classic') hud.sticker(`${CREWS[sim.crews[e.crew].look].name} wiped out!`, sim.crews[e.crew].look);
       else if (e.type === 'shoved') { if (this.setup.mode !== 'copycat') buzz(e.crew, 0.5, 90); }
-      else if (e.type === 'out' && !sim.over) hud.sticker(`${CREWS[sim.crews[e.crew].look].name} are out!`);
+      else if (e.type === 'out' && !sim.over) hud.sticker(`${CREWS[sim.crews[e.crew].look].name} are out!`, sim.crews[e.crew].look);
       else if (e.type === 'overtime') hud.shout('Tie!', 1.6, 'Next lock wins');
       else if (e.type === 'clock' && (e.seconds === 60 || e.seconds === 30)) hud.sticker(`${e.seconds} seconds left`);
       else if (e.type === 'shake' && this.setup.mode === 'last' && !this.warned) { this.warned = true; hud.sticker('The floor is shrinking!'); }
@@ -127,14 +145,14 @@ export class MatchScreen implements Screen {
     const { sim } = this;
     this.warned = false;
     this.phase = 'after';
-    this.timer = 3.1;
+    this.timer = 3.6;
     sim.crews.forEach((c, i) => { const a = this.stats[i], b = c.stats; for (const k of Object.keys(a) as (keyof Stats)[]) a[k] = k === 'biggest' ? Math.max(a[k], b[k]) : a[k] + b[k]; });
     for (const w of sim.winners) this.wins[w]++;
     const names = sim.winners.map((w) => CREWS[sim.crews[w].look].name);
     const last = this.setup.mode === 'last';
     if (!names.length) this.hud.shout('Nobody!', 2.6, 'Everyone fell. Play it again.');
-    else if (names.length > 1) this.hud.shout('Shared win!', 3, names.join(' and '));
-    else this.hud.shout(`${names[0]} win${last && !this.finished() ? ' the round' : ''}!`, 3);
+    else if (names.length > 1) this.hud.banner('Shared win!', names.join(' and '));
+    else this.hud.banner(`${names[0]} win${last && !this.finished() ? ' the round' : ''}!`, '', sim.crews[sim.winners[0]].look);
   }
   private finished(): boolean { return this.setup.mode !== 'last' || Math.max(...this.wins) >= this.sim.rules.lastRounds; }
 

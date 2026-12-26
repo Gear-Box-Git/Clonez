@@ -21,6 +21,8 @@ export interface Screen {
   roomBelow?: boolean;
   onUnplug?(d: DeviceId): void;
   onHidden?(): void;
+  /** Where this screen plays. Menus that follow keep the same arena behind them. */
+  arena?: string;
 }
 
 /** The running game: one picture, one set of speakers, and whichever screen is on top. */
@@ -58,13 +60,14 @@ export class App {
 
   show(s: Screen): void {
     while (this.overlays.length) this.closeOverlay();
+    const from = this.screen?.arena;
     this.screen?.leave?.();
     this.screen?.el.remove();
     this.screen = s;
     this.view.setSafeArea(s.backdrop ? 0.79 : 0.71, s.roomBelow ? -0.68 : -0.95);
     this.ui.append(s.el);
     this.devices.takeNav();
-    if (s.backdrop && !this.back) this.setBackdrop(ARENAS[Math.floor(Math.random() * ARENAS.length)].id);
+    if (s.backdrop && !this.back) this.setBackdrop(from ?? ARENAS[Math.floor(Math.random() * ARENAS.length)].id);
     if (!s.backdrop) this.back = null;
   }
   openOverlay(s: Screen): void { this.overlays.push(s); this.ui.append(s.el); this.devices.takeNav(); }

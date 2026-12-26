@@ -14,6 +14,8 @@ const TONE: Partial<Record<Tile['kind'], string>> = { crumble: '#dcb98c', belt: 
 /** Neutral off-white under the warm key light. */
 const TILE = '#eff0ec';
 const WARN = new THREE.Color('#ff8a3c');
+/** Conveyor is orange all round: its walls are a deeper red and its warnings yellow, or both would melt into the background. */
+const WARN_ON_ORANGE = new THREE.Color('#ffa800');
 
 interface TileLook { y: number; vy: number; tilt: number }
 interface Batch { mesh: THREE.InstancedMesh; tiles: number[] }
@@ -114,7 +116,7 @@ export class Floor {
     caps(rest, this.keep(capMaterial(CAP, glow, { roughness: 0.55 })));
     caps(ice, this.keep(capMaterial(CAP, glow, { roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.03 })));
     this.batch(a.pillar, this.keep(pillarMaterial('#b4b1c4', PILLAR, background)), solid, -CAP - PILLAR / 2 + 0.03, true, false);
-    if (walls.length) { this.wallMat = this.keep(new THREE.MeshPhysicalMaterial({ color: '#ff5323', roughness: 0.34, clearcoat: 0.8, clearcoatRoughness: 0.12 })); this.batch(a.wall, this.wallMat, walls, WALL / 2, false); }
+    if (walls.length) { this.wallMat = this.keep(new THREE.MeshPhysicalMaterial({ color: sim.options.arena.id === 'conveyor' ? '#dd2f0c' : '#ff5323', roughness: 0.34, clearcoat: 0.8, clearcoatRoughness: 0.12 })); this.batch(a.wall, this.wallMat, walls, WALL / 2, false); }
 
     const decal = (kind: Tile['kind'], tex: THREE.Texture, size: number, extra: THREE.MeshStandardMaterialParameters = {}) => {
       const tiles = solid.filter((i) => g.tiles[i].kind === kind);
@@ -218,6 +220,7 @@ export class Floor {
 
   update(dt: number, time: number, now: number): void {
     const { sim } = this, g = sim.grid;
+    const warn = sim.options.arena.id === 'conveyor' ? WARN_ON_ORANGE : WARN;
     let key = 0, hot = false, moving = false, wear = 0;
     g.tiles.forEach((t, i) => {
       const l = this.looks[i];
@@ -243,7 +246,7 @@ export class Floor {
       this.beltTex.offset.x = -(sim.tick >= sim.ticks(sim.rules.beltEvery) && since < 1 ? clamp01(since) : 0);
     }
     if (hot || this.hot) for (const s of this.capSets) {
-      s.tiles.forEach((i, n) => s.mesh.setColorAt(n, g.tiles[i].state === 'shaking' ? this.col.copy(s.tone[n]).lerp(WARN, 0.55 + 0.35 * Math.sin(time * 26)) : s.tone[n]));
+      s.tiles.forEach((i, n) => s.mesh.setColorAt(n, g.tiles[i].state === 'shaking' ? this.col.copy(s.tone[n]).lerp(warn, 0.7 + 0.3 * Math.sin(time * 26)) : s.tone[n]));
       s.mesh.instanceColor!.needsUpdate = true;
     }
     this.hot = hot;
