@@ -25,29 +25,30 @@ export function roundedBox(w: number, h: number, d: number, r: number, seg = 4):
   return g;
 }
 
-/** Big soft light panels in a white room: this is what makes the toys look glossy. */
-export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+/** Big soft light panels in a grey room: this is what makes the toys look glossy. */
+export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   const s = new THREE.Scene();
-  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.51, 0.56), side: THREE.BackSide }));
-  s.add(room);
+  const flat = (r: number, g: number, b: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide });
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), flat(0.36, 0.37, 0.44)));
   const panel = (w: number, h: number, x: number, y: number, z: number, power: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(power, power, power), side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), flat(power, power, power * 1.02));
     m.position.set(x, y, z);
     m.lookAt(0, 0, 0);
     s.add(m);
   };
-  panel(5, 4, -5, 5.4, 3, 9);
-  panel(2, 6, 8, 2.5, 3, 4);
-  panel(7, 1.4, 0, 3.4, -8, 3);
-  panel(9, 9, 0, 5.9, 0, 0.9);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.62, 0.61, 0.6) }));
+  panel(4.4, 3.4, -5, 5, 4, 9); // main softbox, same side as the key light
+  panel(1.3, 6, 8.5, 2, 2, 4.5); // tall strip on the right: the long glint down each toy
+  panel(6, 1.2, 0, 3, -8.5, 2.6); // rim from behind
+  panel(8, 8, 0, 5.9, -1, 0.8);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), flat(0.5, 0.48, 0.47));
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -4;
   s.add(floor);
   const pm = new THREE.PMREMGenerator(renderer);
-  const tex = pm.fromScene(s, 0.02).texture;
+  const target = pm.fromScene(s, 0.015);
   pm.dispose();
-  return tex;
+  s.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+  return target;
 }
 
 export function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void): THREE.CanvasTexture {
