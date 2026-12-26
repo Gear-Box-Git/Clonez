@@ -154,7 +154,7 @@ describe('arena rules', () => {
     expect(cells(s)).toBe('4,1 6,2');
   });
   it('belts carry bodies one tile per step', () => {
-    const s = setup(['1......2', '.>>>>...', '4......3'], [[[1, 1], [2, 1], [1, 0]]]);
+    const s = setup(['1......2', '.>>>>...', '4......3'], [[[1, 1], [2, 1], [1, 0]]], {}, { beltEvery: 1.5 });
     run(s, 100);
     expect(cells(s)).toBe('2,1 3,1 1,0');
   });
