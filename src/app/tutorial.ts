@@ -4,7 +4,7 @@ import { arenaById } from '../sim/arenas';
 import { Grid } from '../sim/grid';
 import { clonePlace, settleOrder } from '../sim/rules';
 import { Sim } from '../sim/sim';
-import { NO_INPUT, type Dir, type Pos, type PuzzleDef, type SimEvent } from '../sim/types';
+import { NO_INPUT, type CrewInput, type Dir, type Pos, type PuzzleDef, type SimEvent } from '../sim/types';
 import { h } from '../ui/dom';
 import type { App, Screen } from './app';
 import { Hud } from './hud';
@@ -153,11 +153,9 @@ export class TutorialScreen implements Screen {
 
   /** Nobody gets stuck: once the plates cannot be covered any more, the lesson starts again by itself. */
   private lost(): boolean {
-    const [c, rival] = this.sim.crews, { grid } = this.sim;
+    const [c] = this.sim.crews, { grid } = this.sim;
     if (c.clones.some((b) => this.sim.tick < b.motion.end)) return false;
     this.check = false;
-    // While the sleeper is still there, bumping into it can mend the shape.
-    if (rival?.clones.length) return false;
     return !canFinish(grid, c.clones.map((b) => ({ x: b.x, y: b.y })), c.budget);
   }
 
@@ -171,6 +169,11 @@ export class TutorialScreen implements Screen {
       extra: this.hud ? undefined : { label: 'Skip this lesson', run: () => { this.app.closeOverlay(); this.next(); } },
     }));
   }
+  /** The first opponent wakes up late and waits when it gets ahead. Alone, even an easy crew has its 9 points in under a minute. */
+  private rival(): CrewInput {
+    const [you, cpu] = this.sim.crews;
+    return this.bot && this.sim.time > 8 && cpu.score <= you.score + 2 ? this.bot.think(this.sim) : NO_INPUT;
+  }
   private next(): void { if (this.step < LESSONS.length) { this.step++; this.begin(); } else this.finish(); }
   private finish(): void { settings.learned = true; save(); this.app.show(titleScreen(this.app)); }
 
@@ -180,7 +183,7 @@ export class TutorialScreen implements Screen {
     this.label();
     this.app.steps(() => {
       const mine = this.sim.over || (this.ending && !this.hud) ? NO_INPUT : this.app.devices.readAny();
-      const ev: SimEvent[] = this.sim.step([mine, this.bot && this.hud ? this.bot.think(this.sim) : NO_INPUT]);
+      const ev: SimEvent[] = this.sim.step([mine, this.hud ? this.rival() : NO_INPUT]);
       this.app.view.onEvents(ev);
       this.app.audio.events(ev, this.sim);
       if (ev.some((e) => e.type === 'clone' || (e.type === 'fall' && e.crew === 1) || (e.type === 'hop' && e.moved > 0 && e.blocked > 0))) this.check = true;
