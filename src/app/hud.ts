@@ -58,7 +58,7 @@ export class Hud {
       }
     });
     const s = last ? Math.floor(sim.time) : Math.ceil(sim.clock);
-    const text = sim.overtime ? 'Next lock wins' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const text = sim.overtime ? 'Break the tie!' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     if (this.clock.textContent !== text) this.clock.textContent = text;
     this.clock.classList.toggle('late', !last && !sim.overtime && s <= 30);
     this.clock.classList.toggle('extra', sim.overtime);

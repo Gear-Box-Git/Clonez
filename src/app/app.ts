@@ -48,6 +48,8 @@ export class App {
     this.devices.onUnplug = (d) => (this.overlays.at(-1) ?? this.screen)?.onUnplug?.(d);
     addEventListener('pointerdown', () => this.audio.unlock());
     addEventListener('resize', () => this.view.resize());
+    // Keys stop arriving when another window is in front, so the match waits too.
+    addEventListener('blur', () => this.screen?.onHidden?.());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.screen?.onHidden?.(); });
     let idle = 0;
     addEventListener('pointermove', () => { document.body.classList.remove('idle'); clearTimeout(idle); idle = window.setTimeout(() => document.body.classList.add('idle'), 2500); });

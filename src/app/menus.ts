@@ -191,7 +191,7 @@ function rulesMenu(app: App): Screen {
   // The standard value is always one of the choices, whatever config.ts says.
   const list = (standard: number, ...v: number[]) => [...new Set([standard, ...v])].sort((a, b) => a - b);
   return overlay(app, f, 'House rules', [
-    opt('Points to win', 'winScore', list(RULES.winScore, 10, 15, 20, 30, 40)), opt('Time limit', 'minutes', list(RULES.matchTime / 60, 2, 3, 4, 5, 8), (n) => `${n} minutes`),
+    opt('Points to win', 'winScore', list(RULES.winScore, 10, 15, 20, 30, 40), (n) => (n === RULES.winScore ? `Standard: ${n} to ${n + 2 * RULES.perEmptySeat}` : String(n))), opt('Time limit', 'minutes', list(RULES.matchTime / 60, 2, 3, 4, 5, 8), (n) => `${n} minutes`),
     opt('Biggest crew', 'maxClones', list(RULES.maxClones, 3, 4, 5, 6), (n) => `${n} bodies`), opt('New clone every', 'charge', list(RULES.chargeTime, 1.5, 2, 3, 4, 5), (n) => `${n} seconds`),
     h('div.row', null, button(f, 'Back to standard', () => { resetRules(); app.closeOverlay(); app.openOverlay(rulesMenu(app)); }, '.small'), button(f, 'Done', () => app.closeOverlay(), '.main')),
   ]);

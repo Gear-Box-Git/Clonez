@@ -8,7 +8,7 @@ import { NO_INPUT, type Crew, type SimEvent } from '../sim/types';
 import { h } from '../ui/dom';
 import type { App, Screen } from './app';
 import { Hud } from './hud';
-import { pauseMenu, resultsScreen } from './menus';
+import { pauseButton, pauseMenu, resultsScreen } from './menus';
 
 export interface Seat { device: DeviceId | null; look: number }
 export interface MatchSetup { mode: 'classic' | 'last' | 'copycat'; arena: string; seats: Seat[]; level: BotLevel; rules: Partial<Rules> }
@@ -46,7 +46,7 @@ export class MatchScreen implements Screen {
     this.bots = setup.seats.map((s, i) => (s.device ? null : new Bot(i, setup.level, seed + i * 77)));
     app.view.load(this.sim);
     this.hud = new Hud(app.view, this.sim, this.tags, setup.mode === 'last' ? this.wins : null, this.sim.rules.lastRounds);
-    this.el.replaceChildren(this.hud.el);
+    this.el.replaceChildren(this.hud.el, pauseButton(() => this.pause()));
     this.fitted = '';
     this.phase = 'intro';
     this.count = 4;
@@ -134,7 +134,7 @@ export class MatchScreen implements Screen {
       } else if (e.type === 'wipe' && this.setup.mode === 'classic') hud.sticker(`${CREWS[sim.crews[e.crew].look].name} wiped out!`, sim.crews[e.crew].look);
       else if (e.type === 'shoved') { if (this.setup.mode !== 'copycat') buzz(e.crew, 0.5, 90); }
       else if (e.type === 'out' && !sim.over) hud.sticker(`${CREWS[sim.crews[e.crew].look].name} are out!`, sim.crews[e.crew].look);
-      else if (e.type === 'overtime') hud.shout('Tie!', 1.6, 'Next lock wins');
+      else if (e.type === 'overtime') hud.shout('Tie!', 1.6, 'Break the tie to win');
       else if (e.type === 'clock' && (e.seconds === 60 || e.seconds === 30)) hud.sticker(`${e.seconds} seconds left`);
       else if (e.type === 'shake' && this.setup.mode === 'last' && !this.warned) { this.warned = true; hud.sticker('The floor is shrinking!'); }
     }
