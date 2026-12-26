@@ -11,7 +11,10 @@ export const RULES = {
   /** Extra pause before the FIRST repeat, so a tap is always exactly one hop. */
   hopFirstRepeat: 0.07,
   /** A push made while the crew is busy is remembered this long. */
-  inputBuffer: 0.16,
+  // As long as the longest thing that keeps a crew busy (a shove), so no quick tap gets lost.
+  inputBuffer: 0.2,
+  /** After an aimed clone, a stick that is still held rests this long before it walks the crew. */
+  aimRest: 0.4,
   /** When a HELD stick would walk a clone into a hole, the crew teeters this long first. A fresh push never waits. */
   teeterTime: 0.24,
 
@@ -55,7 +58,7 @@ export const RULES = {
   winScore: 23,
   /** Match length in seconds (page: 240). */
   matchTime: 240,
-  /** If the clock runs out on a tie, the next lock wins. After this long it is a shared win. */
+  /** If the clock runs out on a tie, the next lock that breaks it wins. After this long it is a shared win. */
   overtime: 60,
 
   // --- Arena rules ----------------------------------------------------------

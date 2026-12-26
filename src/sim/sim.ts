@@ -2,11 +2,18 @@ import { RULES, TICK_RATE, type Rules } from '../config';
 import { Grid } from './grid';
 import { centre, pickPattern } from './patterns';
 import { Rng } from './rng';
-import { clonePlace, orderFor, resolveMoves, slideOrder } from './rules';
+import { clonePlace, orderFor, resolveMoves, settleOrder, slideOrder } from './rules';
 import type { Clone, Crew, CrewInput, Dir, MatchOptions, MotionKind, Pattern, Pos, SimEvent } from './types';
 import { DX, DY, NO_INPUT, opposite } from './types';
 
-interface Control { prev: CrewInput; push: { dir: Dir; at: number } | null; nextHop: number; earliest: number; repeats: number; teetered: boolean; shoveReady: number; shovePush: number }
+interface Control {
+  prev: CrewInput;
+  /** Presses that wait for their turn. They are carried out in the order they were made. */
+  push: { dir: Dir; at: number } | null;
+  clonePush: { dir: Dir | null; at: number } | null;
+  shovePush: number;
+  nextHop: number; earliest: number; repeats: number; teetered: boolean; shoveReady: number;
+}
 
 /** How long a falling body stays around for drawing. */
 const FALL_SECONDS = 1.1;
@@ -54,7 +61,7 @@ export class Sim {
         budget: puzzle ? puzzle.budget : Infinity, lastOrder: null,
         stats: { hops: 0, bumps: 0, clones: 0, shoves: 0, hits: 0, falls: 0, locks: 0, knockouts: 0, biggest: 0 },
       });
-      this.control.push({ prev: NO_INPUT, push: null, nextHop: 0, earliest: 0, repeats: 0, teetered: false, shoveReady: 0, shovePush: -999 });
+      this.control.push({ prev: NO_INPUT, push: null, nextHop: 0, earliest: 0, repeats: 0, teetered: false, shoveReady: 0, shovePush: -999, clonePush: null });
     });
     if (puzzle) {
       for (const [x, y] of puzzle.start) this.addClone(this.crews[0], x, y, null);
@@ -92,9 +99,7 @@ export class Sim {
     this.tick++;
     this.updateLandings();
     this.updateTiles();
-    // Rotate who goes first, so no seat has an edge when two crews want the same tile.
-    const n = this.crews.length;
-    for (let k = 0; k < n; k++) { const i = (k + this.tick) % n; this.updateCrew(this.crews[i], inputs[i] ?? NO_INPUT); }
+    for (const c of this.inTurn()) this.updateCrew(c, inputs[c.index] ?? NO_INPUT);
     this.updateSlides();
     this.updateBelts();
     this.refreshFlags();
@@ -102,6 +107,9 @@ export class Sim {
     this.updateClock();
     return this.events;
   }
+
+  /** All crews, somebody else first every tick, so no seat has an edge when two crews want the same tile. */
+  private inTurn(): Crew[] { const n = this.tick % this.crews.length; return [...this.crews.slice(n), ...this.crews.slice(0, n)]; }
 
   // ---- Crew orders -----------------------------------------------------------
   private updateCrew(c: Crew, input: CrewInput): void {
@@ -112,32 +120,47 @@ export class Sim {
     const newPush = input.dir !== null && input.dir !== prev.dir;
     if (newPush) { k.push = { dir: input.dir!, at: t }; k.repeats = 0; k.teetered = false; }
     if (input.shove && !prev.shove) k.shovePush = t;
+    if (input.clone && !prev.clone) k.clonePush = { dir: input.dir, at: t };
     if (c.out) return;
     if (c.respawnAt !== null) { if (t >= c.respawnAt) this.respawn(c); return; }
     this.updateCharge(c);
-    if (this.frozen(c)) { c.aiming = false; c.ghost = null; k.repeats = 0; return; }
+    // Letting go of the button during a shock calls the aiming off. Otherwise it goes on afterwards.
+    if (this.frozen(c)) { c.aiming &&= input.clone; c.ghost = null; c.teeterUntil = 0; k.repeats = 0; k.teetered = false; return; }
+
+    const buffer = this.ticks(r.inputBuffer);
+    if (k.push && t - k.push.at > buffer) k.push = null;
+    // A finished tap that still waits for the last hop to land comes before a button pressed after it.
+    const tapFirst = k.push !== null && input.dir === null && !c.aiming;
 
     // Clone: with the stick held it stamps at once on that side. With the stick at rest, hold to aim, let go to stamp.
-    const pressed = input.clone && !prev.clone;
-    if (pressed && this.options.mode !== 'last') {
-      c.aim = input.dir ?? c.facing;
-      if (input.dir !== null) this.tryClone(c, input.dir);
-      else c.aiming = true;
-      k.push = null;
-      k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat));
+    const press = k.clonePush;
+    if (press && this.options.mode !== 'last' && !(tapFirst && k.push!.at < press.at)) {
+      k.clonePush = null;
+      if (t - press.at <= buffer) {
+        const dir = press.dir ?? (press.at < t ? input.dir : null);
+        c.aim = dir ?? c.facing;
+        if (dir === null && input.clone) c.aiming = true;
+        else if (this.tryClone(c, c.aim)) k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat));
+        // Pointing and pressing is one gesture: the same push must not walk the crew away as well.
+        if (dir !== null || c.aiming) k.push = null;
+        if (dir !== null && newPush) k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat));
+      }
     } else if (c.aiming) {
       if (input.dir !== null) { c.aim = input.dir; k.push = null; }
-      if (!input.clone) { c.aiming = false; this.tryClone(c, c.aim); k.nextHop = Math.max(k.nextHop, t + this.ticks(r.hopRepeat)); }
+      // Thumbs leave the button and the stick at slightly different times: a stick still held gets a moment to come back.
+      if (!input.clone) { c.aiming = false; this.tryClone(c, c.aim); k.nextHop = Math.max(k.nextHop, t + this.ticks(r.aimRest)); }
     }
     c.ghost = c.ready ? clonePlace(this.grid, c.clones, c.aiming ? c.aim : c.facing, this.rivalTest(c)) : null;
 
-    if (t - k.shovePush <= this.ticks(r.inputBuffer) && t >= k.shoveReady && t >= k.earliest) { k.shovePush = -999; this.shove(c, input.dir); return; }
+    if (t - k.shovePush <= buffer && t >= k.shoveReady && t >= k.earliest && !(tapFirst && k.push && k.push.at < k.shovePush)) { k.shovePush = -999; this.shove(c, input.dir); return; }
     if (c.aiming || t < c.shoveUntil) return;
     // A fresh push may cut the repeat pause or a teeter short, but never the hop itself.
-    const fresh = k.push && t - k.push.at <= this.ticks(r.inputBuffer) ? k.push.dir : null;
+    const fresh = k.push?.dir ?? null;
     if (t < (fresh === null ? k.nextHop : k.earliest)) return;
     const dir = fresh ?? input.dir;
     if (dir === null) { c.teeterUntil = 0; return; }
+    // Nobody can hop while the whole crew slides: the push waits.
+    if (c.clones.every((b) => b.sliding !== null)) { if (k.push) k.push.at = t; return; }
     // A held stick that would lose someone makes the crew teeter first. Everyone can see it. Including, hopefully, you.
     if (fresh === null && !k.teetered) {
       const doomed = this.preview(c, dir);
@@ -156,6 +179,9 @@ export class Sim {
     k.earliest = t + this.ticks(r.hopTime);
     k.nextHop = t + this.ticks(r.hopRepeat + (k.repeats === 0 ? r.hopFirstRepeat : 0));
     k.repeats++;
+    // A button that let this tap go first starts its own wait now.
+    if (tapFirst && t - k.shovePush <= buffer) k.shovePush = t;
+    if (tapFirst && k.clonePush) k.clonePush.at = t;
   }
 
   /** Bodies that the current push would send into a hole. */
@@ -167,6 +193,12 @@ export class Sim {
   private preview(c: Crew, order: Dir): number[] {
     const dirs = this.dirsFor(c, order);
     const res = resolveMoves(this.grid, c.clones, dirs, this.rivalTest(c));
+    // On ice the edge may be a slide away.
+    const icy = c.clones.some((b, i) => res[i].moves && this.grid.at(b.x + DX[dirs[i]!], b.y + DY[dirs[i]!])?.kind === 'ice');
+    if (icy && c.clones.every((b) => b.sliding === null)) {
+      const end = settleOrder(this.grid, c.clones, order, c.lastOrder, this.rivalTest(c)).cells;
+      return c.clones.filter((_, i) => !end[i]).map((b) => b.id);
+    }
     return c.clones.filter((_, i) => res[i].falls).map((b) => b.id);
   }
 
@@ -207,12 +239,12 @@ export class Sim {
     for (const b of doomed) this.fall(b, b.facing, null, dur);
   }
 
-  private tryClone(c: Crew, dir: Dir): void {
-    const fail = (reason: 'charging' | 'blocked' | 'full') => this.events.push({ type: 'cloneFail', crew: c.index, reason });
-    if (c.clones.length >= this.rules.maxClones || c.budget <= 0) return void fail('full');
-    if (!c.ready) return void fail('charging');
+  private tryClone(c: Crew, dir: Dir): boolean {
+    const fail = (reason: 'charging' | 'blocked' | 'full') => { this.events.push({ type: 'cloneFail', crew: c.index, reason }); return false; };
+    if (c.clones.length >= this.rules.maxClones || c.budget <= 0) return fail('full');
+    if (!c.ready) return fail('charging');
     const p = clonePlace(this.grid, c.clones, dir, this.rivalTest(c));
-    if (!p) return void fail('blocked');
+    if (!p) return fail('blocked');
     const parent = c.clones[c.clones.length - 1];
     c.facing = dir;
     const b = this.addClone(c, p.x, p.y, parent);
@@ -224,6 +256,7 @@ export class Sim {
     if (this.options.puzzle && c.budget > 0) { c.charge = 1; c.ready = true; }
     this.landings.push({ at: this.tick, x: p.x, y: p.y });
     this.events.push({ type: 'clone', crew: c.index, clone: b.id, x: p.x, y: p.y, dir, count: c.clones.length });
+    return true;
   }
 
   private shove(c: Crew, pointed: Dir | null): void {
@@ -239,6 +272,8 @@ export class Sim {
     k.push = null;
     c.stats.shoves++;
     let hits = 0;
+    // All arms go out together, so nobody is passed on from one clone to the next.
+    const pushed = new Set<Clone>();
     for (const b of [...c.clones]) {
       const f = b.facing;
       const own = (x: number, y: number) => { const o = this.cloneAt(x, y); return o && o.crew === c.index ? o : null; };
@@ -254,12 +289,13 @@ export class Sim {
       const line: Clone[] = [];
       let x = b.x + DX[f], y = b.y + DY[f], stuck = false;
       for (let o = this.cloneAt(x, y); o; o = this.cloneAt(x, y)) {
-        if (o.crew === c.index || t < o.protectedUntil || this.grid.glass(x, y, f)) { stuck = true; break; }
+        if (o.crew === c.index || pushed.has(o) || t < o.protectedUntil || this.grid.glass(x, y, f)) { stuck = true; break; }
         line.push(o);
         x += DX[f]; y += DY[f];
       }
       if (!line.length || stuck || line.length > force || this.grid.isWall(x, y)) continue;
       for (const o of line.reverse()) {
+        pushed.add(o);
         this.blame.set(o, { crew: c.index, at: t });
         this.events.push({ type: 'shoved', crew: o.crew, by: c.index, clone: o.id, dir: f });
         hits++;
@@ -330,11 +366,12 @@ export class Sim {
     c.stats.falls++;
     if (by !== null) this.crews[by].stats.knockouts++;
     c.frozenUntil = Math.max(c.frozenUntil, this.tick + this.ticks(hopSeconds + r.freezeTime));
-    c.aiming = false;
     c.ghost = null;
     this.control[c.index].push = null;
+    this.control[c.index].clonePush = null;
     this.events.push({ type: 'fall', crew: c.index, clone: b.id, x: b.x, y: b.y, by, left: c.clones.length });
     if (c.clones.length) return;
+    c.aiming = false;
     c.charge = 0;
     c.ready = false;
     c.lastOrder = null;
@@ -449,7 +486,7 @@ export class Sim {
 
   private updateSlides(): void {
     const all: Clone[] = [];
-    for (const c of this.crews) for (const b of c.clones) if (b.sliding !== null && this.tick >= b.slideNext) all.push(b);
+    for (const c of this.inTurn()) for (const b of c.clones) if (b.sliding !== null && this.tick >= b.slideNext) all.push(b);
     if (!all.length) return;
     for (const i of slideOrder(all, all.map((b) => b.sliding))) {
       const b = all[i], d = b.sliding!;
@@ -460,6 +497,7 @@ export class Sim {
       if (o) {
         if (o.sliding === d) continue; // follow it next step
         this.stopSlide(b, d);
+        if (o.sliding === opposite(d)) { this.stopSlide(o, o.sliding); continue; } // head-on: both stop
         // Billiards: a rival resting on ice takes the momentum.
         if (o.crew !== b.crew && this.grid.at(tx, ty)!.kind === 'ice' && o.sliding === null && this.tick >= o.protectedUntil) {
           o.sliding = d;
@@ -491,7 +529,7 @@ export class Sim {
     this.beltAt = this.tick + this.ticks(this.rules.beltEvery);
     if (!this.grid.tiles.some((t) => t.kind === 'belt')) return;
     this.events.push({ type: 'belt' });
-    const all = this.crews.flatMap((c) => c.clones);
+    const all = this.inTurn().flatMap((c) => c.clones);
     const dirs = all.map((b) => { const t = this.grid.at(b.x, b.y)!; return t.kind === 'belt' ? t.dir : null; });
     // To a belt everyone is cargo, so all crews resolve together.
     const res = resolveMoves(this.grid, all, dirs, () => false);
@@ -546,8 +584,9 @@ export class Sim {
       if (holder === null) continue;
       p.progress = Math.min(1, p.progress + 1 / this.ticks(this.rules.holdTime));
       if (p.progress >= 1 - 1e-9) this.lock(p, this.crews[holder]);
-      if (this.over) return;
     }
+    this.checkScores();
+    if (this.over) return;
     while (!this.options.puzzle && this.patterns.length < (this.overtime ? 1 : this.rules.patterns)) {
       const before = this.patterns.length;
       this.lightPattern();
@@ -565,7 +604,18 @@ export class Sim {
     c.revealUntil = this.tick + this.ticks(this.rules.revealTime);
     this.events.push({ type: 'lock', crew: c.index, pattern: p.id, points, cells: p.cells, total: c.score });
     if (this.options.puzzle) { this.events.push({ type: 'solved' }); this.finish([c.index]); }
-    else if (this.overtime || c.score >= this.rules.winScore) this.finish([c.index]);
+  }
+
+  private leaders(): number[] {
+    const best = Math.max(...this.crews.map((c) => c.score));
+    return this.crews.filter((c) => c.score === best).map((c) => c.index);
+  }
+
+  /** Looked at once per tick, after every lock of that tick: two crews can get there in the same instant. */
+  private checkScores(): void {
+    if (this.over || this.options.puzzle) return;
+    const top = this.leaders();
+    if (this.crews[top[0]].score >= this.rules.winScore || (this.overtime && top.length === 1)) this.finish(top);
   }
 
   private updateClock(): void {
@@ -588,12 +638,11 @@ export class Sim {
       if (Number.isInteger(s) && (s <= 10 || s === 60 || s === 30)) this.events.push({ type: 'clock', seconds: s });
       return;
     }
-    const best = Math.max(...this.crews.map((c) => c.score));
-    const top = this.crews.filter((c) => c.score === best).map((c) => c.index);
+    const top = this.leaders();
     if (top.length === 1 || left <= -this.ticks(this.rules.overtime)) this.finish(top);
     else if (!this.overtime) {
       this.overtime = true;
-      // One pattern left. Next lock takes it all.
+      // One pattern left. The next lock that breaks the tie takes it all.
       this.patterns.sort((a, b) => b.progress - a.progress).splice(1);
       this.events.push({ type: 'overtime' });
     }
