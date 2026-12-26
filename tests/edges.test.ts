@@ -198,6 +198,11 @@ describe('crews meeting', () => {
 });
 
 describe('scores', () => {
+  it('empty seats raise the standard target, not a chosen one', () => {
+    const target = (n: number, rules = {}) => setup(open, Array.from({ length: n }, (_, i): [number, number][] => [[i, 0]]), {}, rules).rules.winScore;
+    expect([4, 3, 2].map((n) => target(n))).toEqual([20, 23, 26]);
+    expect(target(2, { winScore: 9 })).toBe(9);
+  });
   const two = (win: number, a = 0, b = 0) => {
     const s = setup(open, [[[0, 0], [1, 0], [2, 0]], [[5, 3], [6, 3], [7, 3], [8, 3]]], {}, { winScore: win });
     s.crews[0].score = a; s.crews[1].score = b;
@@ -221,7 +226,7 @@ describe('scores', () => {
     expect(s.winners).toEqual([1]);
   });
   it('in overtime a crew that is far behind does not steal the win', () => {
-    const s = setup(open, [[[0, 0]], [[8, 4]], [[3, 3], [4, 3], [5, 3]]]);
+    const s = setup(open, [[[0, 0]], [[8, 4]], [[3, 3], [4, 3], [5, 3]]], {}, { winScore: 40, patterns: 0 });
     s.crews[0].score = s.crews[1].score = 20;
     lit(s, [[3, 3], [4, 3], [5, 3]]);
     s.tick = 240 * 60 - 1;

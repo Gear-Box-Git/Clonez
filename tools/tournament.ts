@@ -3,18 +3,23 @@
  *   npx tsx tools/tournament.ts                          every arena, mode and crew count
  *   npx tsx tools/tournament.ts --modes last --seeds 20  only some of it
  *   npx tsx tools/tournament.ts --levels hard,easy,easy  who sits where (seats rotate between matches)
+ *   npx tsx tools/tournament.ts --levels beginner,easy   a first-time player (see BEGINNER) against easy
  *   npx tsx tools/tournament.ts --caps 6,4               crew limit per bot: is bigger always better?
  *   npx tsx tools/tournament.ts --rules winScore=15,maxClones=5
  */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Bot, type BotLevel } from '../src/ai/bot';
+import { Bot, type BotLevel, type Habits } from '../src/ai/bot';
 import { RULES } from '../src/config';
 import { ARENAS, arenaById } from '../src/sim/arenas';
 import { Sim } from '../src/sim/sim';
 import type { Mode } from '../src/sim/types';
 
-interface Job { arena: string; mode: Mode; crews: number; seed: number; levels: BotLevel[]; caps: number[]; rules: Record<string, number> }
+/** Somebody's first evening: about 25 s per pattern when left alone, never spoils anyone's lock, keeps to four bodies, drops one now and then. */
+const BEGINNER: Partial<Habits> = { pace: 0.5, wobble: 0.5, react: 0.9, think: 2, nodes: 600, depth: 18, weight: 4, cap: 4, slip: 0.07, care: 0.7, spoil: 0, reach: 1, bully: 0.05 };
+type Level = BotLevel | 'beginner';
+
+interface Job { arena: string; mode: Mode; crews: number; seed: number; levels: Level[]; caps: number[]; rules: Record<string, number> }
 interface Result {
   arena: string; mode: Mode; crews: number; seconds: number; end: 'score' | 'clock' | 'overtime' | 'shared' | 'last';
   /** Winning spawn corner (0-3) or -1, and which bot of --levels / --caps won. */
@@ -28,7 +33,10 @@ function play(job: Job): Result {
   const sim = new Sim({ mode, arena: arenaById(job.arena), looks: [0, 1, 2, 3].slice(0, crews), seed, rules: job.rules });
   // Seat i is played by bot (i + seed) % crews, so an odd bot out visits every corner.
   const who = sim.crews.map((_, i) => (i + seed) % crews);
-  const bots = who.map((w, i) => new Bot(i, job.levels[w % job.levels.length], seed * 31 + 5, job.caps.length ? { cap: job.caps[w % job.caps.length] } : {}));
+  const bots = who.map((w, i) => {
+    const level = job.levels[w % job.levels.length], cap = job.caps.length ? { cap: job.caps[w % job.caps.length] } : {};
+    return new Bot(i, level === 'beginner' ? 'easy' : level, seed * 31 + 5, level === 'beginner' ? { ...BEGINNER, ...cap } : cap);
+  });
   const r: Result = {
     arena: job.arena, mode, crews, seconds: 0, end: 'clock', corner: -1, bot: -1, top: 0, gap: 0, locks: 0, falls: 0, knocks: 0, shoves: 0, bumps: 0, hops: 0,
     sizes: 0, biggest: 0, bySize: [0, 0, 0, 0, 0, 0, 0], plates: [0, 0, 0, 0, 0, 0], special: 0, floorDrops: 0, think: 0, spike: 0,
@@ -79,7 +87,7 @@ async function main(): Promise<void> {
   const list = (s: string) => s.split(',').filter(Boolean);
   const arenas = list(arg('arenas', ARENAS.map((a) => a.id).join())), modes = list(arg('modes', 'classic,copycat,last')) as Mode[];
   const counts = list(arg('crews', '2,3,4')).map(Number), seeds = +arg('seeds', '2'), first = +arg('from', '1');
-  const levels = list(arg('levels', 'normal')) as BotLevel[], caps = list(arg('caps', '')).map(Number);
+  const levels = list(arg('levels', 'normal')) as Level[], caps = list(arg('caps', '')).map(Number);
   const rules = Object.fromEntries(list(arg('rules', '')).map((r) => { const [k, v] = r.split('='); if (!(k in RULES)) throw new Error('No such rule: ' + k); return [k, +v]; }));
   const jobs: Job[] = [];
   for (let seed = first; seed < first + seeds; seed++) for (const mode of modes) for (const crews of counts) for (const arena of arenas) jobs.push({ arena, mode, crews, seed, levels, caps, rules });

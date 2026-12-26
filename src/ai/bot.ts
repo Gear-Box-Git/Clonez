@@ -35,12 +35,14 @@ export interface Habits {
   sight: number;
 }
 export const HABITS: Record<BotLevel, Habits> = {
-  easy: { pace: 0.52, wobble: 0.5, react: 0.9, think: 1.9, nodes: 200, depth: 16, weight: 4, cap: 4, fee: 14, slip: 0.07, care: 0.7, spoil: 0.12, reach: 2, bully: 0.12, sight: 1 },
-  normal: { pace: 0.34, wobble: 0.35, react: 0.5, think: 0.8, nodes: 2500, depth: 28, weight: 3, cap: 6, fee: 14, slip: 0.018, care: 0.95, spoil: 0.5, reach: 3, bully: 0.25, sight: 2 },
-  hard: { pace: 0.21, wobble: 0.15, react: 0.24, think: 0.15, nodes: 5000, depth: 40, weight: 2, cap: 6, fee: 14, slip: 0.002, care: 1, spoil: 0.95, reach: 5, bully: 0.6, sight: 3 },
+  easy: { pace: 0.52, wobble: 0.5, react: 0.95, think: 2.4, nodes: 350, depth: 16, weight: 4, cap: 4, fee: 20, slip: 0.07, care: 0.7, spoil: 0.12, reach: 2, bully: 0.12, sight: 1 },
+  normal: { pace: 0.37, wobble: 0.4, react: 0.55, think: 1.05, nodes: 2500, depth: 28, weight: 3, cap: 6, fee: 20, slip: 0.018, care: 0.95, spoil: 0.5, reach: 3, bully: 0.25, sight: 2 },
+  hard: { pace: 0.25, wobble: 0.2, react: 0.3, think: 0.35, nodes: 5000, depth: 40, weight: 2, cap: 6, fee: 20, slip: 0.004, care: 1, spoil: 0.8, reach: 4, bully: 0.45, sight: 3 },
 };
 /** Formations looked at per tick: a full-size plan takes a dozen frames instead of one long one. */
 const PER_TICK = 160;
+/** Longest think in ticks. After that it walks in the best direction found so far: a crew that stands and ponders looks asleep. */
+const LONGEST = 45;
 
 export class Bot {
   readonly habits: Habits;
@@ -50,6 +52,11 @@ export class Bot {
   private planBoard!: Board;
   private readonly search = new Search();
   private searching = false;
+  private searchBegan = 0;
+  /** Last tick at which somebody shoved this crew. */
+  private hitAt = -999;
+  /** Shoves spent on the same lock lately, so two stubborn crews do not go on for ever. */
+  private readonly fights = new Map<string, { n: number; at: number }>();
   private plan: Plan | null = null;
   private step = 0;
   /** Cells the plan starts from. */
@@ -82,7 +89,10 @@ export class Bot {
       return NO_INPUT;
     }
     for (const p of sim.patterns) if (!this.noticed.has(p.id)) this.noticed.set(p.id, t + this.sec(this.habits.react));
-    if (this.searching && this.search.run(PER_TICK)) {
+    // Being shoved is a surprise.
+    for (const b of me.clones) if (b.motion.kind === 'shoved' && b.motion.start > this.hitAt) { this.hitAt = b.motion.start; this.nextAct = Math.max(this.nextAct, t + this.sec(this.habits.react)); }
+    if (this.searching && !this.search.run(PER_TICK) && t - this.searchBegan > LONGEST) this.search.settle();
+    if (this.searching && this.search.plan) {
       this.searching = false;
       this.plan = this.search.plan!;
       this.step = 0;
@@ -107,6 +117,8 @@ export class Bot {
     this.noticed.clear();
     this.rolls.clear();
     this.since.clear();
+    this.fights.clear();
+    this.hitAt = -999;
     this.held = NO_INPUT;
     this.holdUntil = 0;
     this.nextAct = sim.tick + this.sec(this.habits.react);
@@ -201,12 +213,15 @@ export class Bot {
       }
     }
     // A plan that got nowhere: somebody is in the way. Shove, or step aside.
-    if (plan && !plan.steps.length && ++this.stuck > 1) {
+    if (plan && !plan.steps.length && ++this.stuck > (this.failed > 2 ? 0 : 1)) {
       this.stuck = 0;
       this.plan = null;
       const open = [0, 1, 2, 3].filter((d) => !board.step(cells, 0, cells.length, d, prev, this.out) && board.blocked < cells.length && !cells.some((_, i) => board.shaky[this.out[i]]));
       for (let d = 0; d < 4; d++) if (board.shove(cells, 0, cells.length, d, prev, this.hits).length && this.chance(0.7)) return this.press(t, d, 'shove');
       if (open.length) return this.press(t, this.rng.pick(open));
+      // Boxed in between holes: giving up one body beats standing there for good.
+      const dear = this.failed > 3 && cells.length > 2 ? [0, 1, 2, 3].filter((d) => board.step(cells, 0, cells.length, d, prev, this.out) === 1) : [];
+      if (dear.length) return this.press(t, this.rng.pick(dear));
       return this.wait(t, 0.3);
     }
     this.begin(sim, me, cells, prev, plan === null || !same(cells, this.from));
@@ -222,12 +237,14 @@ export class Bot {
     const cap = Math.min(habits.cap, sim.rules.maxClones);
     const seconds = sim.chargeSeconds(me);
     this.from = cells;
+    // A full crew in the wrong shape cannot stamp its way out. When no way was found, dropping a body to stamp it anew becomes a fair price.
     this.planBoard.look(sim, this.crew);
     this.search.start(this.planBoard, {
       cells, prev, targets, cap, readyIn: me.ready ? 0 : ((1 - me.charge) * seconds * TICK_RATE) / pace, recharge: (seconds * TICK_RATE) / pace,
-      beltIn: (sim.beltAt - t) / pace, beltEvery: (sim.rules.beltEvery * TICK_RATE) / pace, limit: Math.min(8000, habits.nodes * (1 + this.failed)), maxDepth: habits.depth, fallFee: habits.fee, weight: habits.weight, wander: this.failed * 1.2, turn: this.rng.int(4),
+      beltIn: (sim.beltAt - t) / pace, beltEvery: (sim.rules.beltEvery * TICK_RATE) / pace, limit: Math.min(8000, habits.nodes * (1 + this.failed)), maxDepth: habits.depth, fallFee: habits.fee * 0.5 ** Math.min(3, this.failed), weight: habits.weight, wander: this.failed * 1.2, turn: this.rng.int(4),
     });
     this.searching = true;
+    this.searchBegan = t;
     // A new picture takes a moment to read; picking up an interrupted plan is quick.
     const key = targets.map((q) => q.id).join();
     this.nextAct = t + (fresh && !this.rolls.has('p' + key) ? this.sec(habits.think) : this.sec(habits.think * 0.25));
@@ -241,10 +258,10 @@ export class Bot {
       const q: Target = { id: p.id, plates: p.cells.map((c) => cellOf(c.x, c.y)), bias: 0 };
       // Longer patterns pay more; a pattern that somebody else is about to finish is worth less.
       let bias = -1.1 * (p.cells.length - 3);
-      const mine = distanceTo(cells, q);
+      const mine = distanceTo(cells, q, this.board);
       if (this.level !== 'easy') for (const o of sim.crews) {
         if (o.index === this.crew || !o.clones.length) continue;
-        const d = distanceTo(o.clones.map((b) => cellOf(b.x, b.y)), q);
+        const d = distanceTo(o.clones.map((b) => cellOf(b.x, b.y)), q, this.board);
         if (d < mine) bias += Math.min(5, (mine - d) * 0.6);
       }
       for (const c of q.plates) if (this.board.rival[c]) bias += 1.5;
@@ -267,7 +284,7 @@ export class Bot {
       let v = this.rng.next();
       for (let k = 0; k < 4; k++) if (this.board.floor[c + STEP[k]] === 0) v += 1;
       if (this.board.kind[c] === 3 || this.board.kind[c] === 2) v += 2;
-      if (next.length) v += Math.min(...next.map((q) => distanceTo([...cells, c], q))) * 0.7;
+      if (next.length) v += Math.min(...next.map((q) => distanceTo([...cells, c], q, this.board))) * 0.7;
       if (v < low) { low = v; best = d; }
     }
     return best;
@@ -317,13 +334,16 @@ export class Bot {
       if (who === undefined) continue;
       const count = on.filter((c) => c === who).length;
       if (count < p.cells.length - 1 || !this.seenFor(sim, `c${p.id}:${who}`)) continue;
+      // The same quarrel again and again leads nowhere: after a few shoves it is more likely to look for another pattern.
+      const foe = `${p.id}:${who}`, past = this.fights.get(foe), tired = past && t - past.at < 600 ? past.n : 0;
+      if (!this.decide(`q${foe}:${tired}`, 0.75 ** tired)) continue;
       // Copycat: working out whose clones those are takes a good look.
       if (!this.decide(`c${p.id}:${who}:${Math.floor(t / 150)}`, habits.spoil * (sim.options.mode === 'copycat' ? 0.6 : 1))) continue;
       const time = p.holder === who ? ((1 - p.progress) * sim.rules.holdTime) / habits.pace : 9;
       const marks = p.cells.filter((_, i) => on[i] === who).map((q) => cellOf(q.x, q.y));
       const d = this.reach(cells, prev, marks, Math.min(habits.reach, Math.floor(time)));
       if (d === null) continue;
-      if (d >= 4) return this.press(t, d - 4, 'shove');
+      if (d >= 4) { this.fights.set(foe, { n: tired + 1, at: t }); return this.press(t, d - 4, 'shove'); }
       return this.press(t, d);
     }
     return null;

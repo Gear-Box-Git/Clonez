@@ -50,6 +50,7 @@ export class Sim {
 
   constructor(readonly options: MatchOptions) {
     this.rules = { ...RULES, ...options.rules };
+    if (this.rules.winScore === RULES.winScore) this.rules.winScore += this.rules.perEmptySeat * Math.max(0, 4 - options.looks.length);
     this.grid = new Grid(options.arena, this.rules.crumbleHits);
     this.rng = new Rng(options.seed);
     this.beltAt = this.ticks(this.rules.beltEvery);
@@ -558,7 +559,7 @@ export class Sim {
       this.starterCount++;
     }
     cells ??= pickPattern(this.grid, this.rng, {
-      taken, avoid: this.lastCentre, bodies, growth: this.overtime ? 0 : Math.min(1, this.time / 60), maxPlates: Math.min(5, this.rules.maxClones),
+      taken, avoid: this.lastCentre, bodies, growth: this.overtime ? 0 : Math.min(1, this.time / 60), maxPlates: Math.min(this.options.arena.maxPlates ?? 5, this.rules.maxClones),
     });
     if (!cells) return;
     for (const p of cells) if (this.grid.at(p.x, p.y)!.kind === 'crumble') this.restore(p.x, p.y);

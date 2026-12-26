@@ -36,6 +36,8 @@ export interface Plan { steps: PlanStep[]; target: number; solved: boolean; time
 
 const MAX = 8000, B = 6;
 const SHAPE_FEE = 2.1, MISSING_FEE = 2.2, KEEP = 14;
+/** Mirror Hall: getting one more body to the side of the glass where the pattern is. */
+const CROSS_FEE = 4;
 
 /** A number-to-number table that empties in no time and makes no garbage. A plan must never cause a hiccup in the picture. */
 class Table {
@@ -87,16 +89,21 @@ export class Search {
   expanded = 0;
   private budget = 0;
 
+  private flip = false;
   private seed = 1;
   private noise(): number { this.seed = (Math.imul(this.seed, 1103515245) + 12345) & 0x7fffffff; return this.seed / 0x7fffffff; }
 
   start(board: Board, ask: Ask): void {
     this.board = board; this.ask = ask;
+    this.flip = ask.turn > 1;
     this.seen.clear(); this.shapes.clear();
     this.n = 0; this.shapeN = 0; this.heapN = 0; this.plan = null; this.best = 0; this.bestH = 1e9; this.expanded = 0;
     for (let i = 0; i < ask.cells.length; i++) this.out[i] = ask.cells[i];
     this.add(ask.cells.length, -1, -1, ask.prev, 0, 0, ask.readyIn, 0);
   }
+
+  /** Time is up: take the best that was found so far. */
+  settle(): void { this.finish(this.best, false); }
 
   /** Do about `budget` formations' worth of work. Returns true when `plan` is ready. */
   run(budget: number): boolean {
@@ -207,13 +214,16 @@ export class Search {
     const x0 = xOf(sorted[0]), y0 = yOf(sorted[0]);
     let key = n;
     for (let i = 1; i < n; i++) key = key * 400 + sorted[i] - sorted[0];
+    const { board } = this;
+    if (board.hasGlass) { let sides = 0; for (let i = 0; i < n; i++) sides = sides * 2 + board.far[sorted[i]]; key = key * 64 + sides; }
     const slot = this.shapes.find(key);
     let e: number;
     if (this.shapes.has(slot)) e = this.shapes.value[slot];
     else {
       e = this.shapeN++;
       this.shapes.put(slot, key, e);
-      this.feeCount[e] = shapeFees(sorted, n, this.ask.targets, this.fees, e * KEEP * 3);
+      flip = this.flip;
+      this.feeCount[e] = shapeFees(sorted, n, this.ask.targets, this.fees, e * KEEP * 3, board.hasGlass ? board.far : null, this.ask.cap);
       this.budget -= 3; // a new shape is the slow part
     }
     const { fees } = this;
@@ -263,20 +273,33 @@ const OFF = 20, SPAN = 64;
 /** Plate number + 1 per tile, and which shifts were already tried. */
 const plateAt = new Uint8Array(SPAN * SPAN), tried = new Uint32Array(SPAN * SPAN);
 let round = 0;
+/** Which end of the lists to start from. Ties go to the first one found, and always starting top left would favour that corner. */
+let flip = false;
 
 /**
  * For one formation: where its first body should go, and the fee for being out of shape there. Writes x, y, fee to `out`, cheapest first, and returns how many.
  * Every shift that puts some body on some plate is tried; the other plates then get the nearest free body.
  */
-function shapeFees(cells: ArrayLike<number>, n: number, targets: readonly Target[], out: Float32Array, at: number): number {
+function shapeFees(cells: ArrayLike<number>, all: number, targets: readonly Target[], out: Float32Array, at: number, far: Uint8Array | null, cap: number): number {
   const x0 = xOf(cells[0]), y0 = yOf(cells[0]);
-  let kept = 0;
+  let kept = 0, n = all, turned = 1;
   for (let i = 0; i < n; i++) { bx[i] = xOf(cells[i]); by[i] = yOf(cells[i]); }
   for (const q of targets) {
     round++;
-    const plates = q.plates.length, missing = Math.max(0, plates - n) * MISSING_FEE + q.bias;
+    const plates = q.plates.length;
+    let missing = Math.max(0, plates - n) * MISSING_FEE + q.bias;
+    if (far) {
+      // Glass: only the bodies on the pattern's side count, and the ones across move the other way.
+      const side = far[q.plates[0]];
+      n = 0;
+      for (let i = 0; i < all; i++) if (far[cells[i]] === side) { bx[n] = xOf(cells[i]); by[n++] = yOf(cells[i]); }
+      turned = n && far[cells[0]] !== side ? -1 : 1;
+      if (!n) { n = all; for (let i = 0; i < n; i++) { bx[i] = xOf(cells[i]); by[i] = yOf(cells[i]); } missing += CROSS_FEE * Math.min(plates, n); }
+      else if (n < plates) { const grow = Math.min(plates - n, Math.max(0, cap - all)); missing = grow * MISSING_FEE + (plates - n - grow) * CROSS_FEE + q.bias; }
+    }
     for (let j = 0; j < plates; j++) { px[j] = xOf(q.plates[j]); py[j] = yOf(q.plates[j]); plateAt[(py[j] + OFF) * SPAN + px[j] + OFF] = j + 1; }
-    for (let i = 0; i < n; i++) for (let j = 0; j < plates; j++) {
+    for (let v = 0; v < n; v++) for (let j = 0; j < plates; j++) {
+      const i = flip ? n - 1 - v : v;
       const dx = px[j] - bx[i], dy = py[j] - by[i], k = (dy + OFF) * SPAN + dx + OFF;
       if (tried[k] === round) continue;
       tried[k] = round;
@@ -289,7 +312,9 @@ function shapeFees(cells: ArrayLike<number>, n: number, targets: readonly Target
       if (kept === KEEP && sum + left * SHAPE_FEE >= kv[KEEP - 1]) continue;
       for (; left > 0; left--) {
         let low = 99, pb = 0, pj = 0;
-        for (let p = 0; p < plates && low > 1; p++) if (freeP & (1 << p)) {
+        for (let u = 0; u < plates && low > 1; u++) {
+          const p = flip ? plates - 1 - u : u;
+          if (!(freeP & (1 << p))) continue;
           const ex = px[p] - dx, ey = py[p] - dy;
           for (let b = 0; b < n; b++) if (freeB & (1 << b)) {
             const v = Math.abs(bx[b] - ex) + Math.abs(by[b] - ey);
@@ -302,7 +327,7 @@ function shapeFees(cells: ArrayLike<number>, n: number, targets: readonly Target
       if (kept === KEEP && sum >= kv[KEEP - 1]) continue;
       let slot = kept < KEEP ? kept++ : KEEP - 1;
       while (slot > 0 && kv[slot - 1] > sum) { kv[slot] = kv[slot - 1]; kx[slot] = kx[slot - 1]; ky[slot] = ky[slot - 1]; slot--; }
-      kv[slot] = sum; kx[slot] = x0 + dx; ky[slot] = y0 + dy;
+      kv[slot] = sum; kx[slot] = x0 + dx * turned; ky[slot] = y0 + dy;
     }
     for (let j = 0; j < plates; j++) plateAt[(py[j] + OFF) * SPAN + px[j] + OFF] = 0;
   }
@@ -312,9 +337,9 @@ function shapeFees(cells: ArrayLike<number>, n: number, targets: readonly Target
 
 const one = new Float32Array(KEEP * 3);
 /** Rough number of hops a crew needs to cover a pattern. */
-export function distanceTo(cells: number[], q: Target): number {
+export function distanceTo(cells: number[], q: Target, board: Board): number {
   const c = [...cells].sort((a, b) => a - b);
-  const n = shapeFees(c, c.length, [q], one, 0);
+  const n = shapeFees(c, c.length, [q], one, 0, board.hasGlass ? board.far : null, B);
   let h = 1e9;
   for (let i = 0; i < n * 3; i += 3) h = Math.min(h, Math.abs(one[i] - xOf(c[0])) + Math.abs(one[i + 1] - yOf(c[0])) + one[i + 2]);
   return h;

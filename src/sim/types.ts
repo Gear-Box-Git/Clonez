@@ -39,6 +39,8 @@ export interface ArenaDef {
   glassX?: number;
   /** Rows where the glass has a doorway. */
   glassGaps?: number[];
+  /** Largest pattern here, when it is less than usual. */
+  maxPlates?: number;
   /** First patterns, each beside a wall that folds a crew into it. Lists of [x, y]. */
   starters: [number, number][][];
 }

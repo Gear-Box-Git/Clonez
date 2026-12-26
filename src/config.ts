@@ -25,10 +25,11 @@ export const RULES = {
   maxClones: 6,
   /** Seconds to charge a new clone (page: 3). */
   chargeTime: 3,
-  /** Extra seconds of charge for each body past the third. Keeps "always fill up" from being the only plan. */
-  // Crews do fill up (over half of all locks are made with six), but six is not the best plan: with a limit per crew, 6 against 4
-  // wins about 60%, and 6 against 5 a bit under half, because big crews turn slowly and drop more. So no extra brake is needed.
-  chargePerExtra: 0.5,
+  /**
+   * Extra seconds of charge for each body past the third. Not needed: computer crews that stop at four or five hold their own
+   * against crews of six, because big crews turn slowly and drop more. Matches last as long with 0 as with 0.5.
+   */
+  chargePerExtra: 0,
   /** A new clone is see-through for this long and cannot hold a plate yet. */
   setTime: 0.45,
 
@@ -52,10 +53,12 @@ export const RULES = {
   /** Seconds every plate must be covered (page: 1). */
   holdTime: 1,
   /**
-   * Points to win (page: 20). At 20 only 54% of normal computer matches lasted 2-4 minutes and two crews were done in 99 s.
-   * At 25, 77% did, but over half of the four-crew matches ran into the clock. 23 is the middle way.
+   * Points to win (page: 20). Right for four crews: three matches in four end on points, after about 190 s.
+   * Fewer crews get in each other's way less and were done in 100 to 145 s, so every empty seat adds a few points: 20, 23, 26.
+   * Only the standard target grows; a target chosen in the house rules is taken as it is.
    */
-  winScore: 23,
+  winScore: 20,
+  perEmptySeat: 3,
   /** Match length in seconds (page: 240). */
   matchTime: 240,
   /** If the clock runs out on a tie, the next lock that breaks it wins. After this long it is a shared win. */
@@ -64,9 +67,9 @@ export const RULES = {
   // --- Arena rules ----------------------------------------------------------
   /** Conveyor: seconds between belt steps, and how long a step takes. */
   // Was 1.5. At that pace a third to half of all Conveyor matches ran out the clock, with 3.0-3.5 locks a minute against 5-7
-  // elsewhere: nobody could line up beside a belt before it moved again. 2.5, with a gap in each long belt to rest on,
-  // gives 4.2 locks a minute, and one match in seven reaches the clock.
-  beltEvery: 2.5,
+  // elsewhere: nobody could line up beside a belt before it moved again. 3, with a gap in each long belt to rest on
+  // and open floor above and below, gives about 5 locks a minute, and one four-crew match in seven reaches the clock.
+  beltEvery: 3,
   beltTime: 0.4,
   /** Ice Tray: seconds per tile while sliding. */
   iceStep: 0.085,
