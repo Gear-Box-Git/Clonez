@@ -1,0 +1,25 @@
+/** Walks through every screen like a player would and takes pictures. */
+import { open } from './browser';
+const { page, errors, close } = await open(process.argv[2] ?? 'http://localhost:5173/');
+await page.waitForFunction('window.clonez && clonez.screen');
+await page.evaluate(`clonez.manual = true; window.go = (n, draw = true) => { for (let i = 0; i < n; i++) { clonez.frame(1/60 + 1e-6, performance.now()/1000); clonez.view.advance(0, 1/60); } if (draw) clonez.view.draw(); }`);
+const snap = async (n: string) => { await new Promise((r) => setTimeout(r, 450)); await page.screenshot({ path: `.shots/t-${n}.jpg`, type: 'jpeg', quality: 85 }); };
+const go = (n: number) => page.evaluate(`go(${n})`);
+const key = async (k: string, wait = 3) => { await page.keyboard.press(k as any); await go(wait); };
+await go(400); await snap('title'); await key('KeyW'); await key('KeyW');
+await key('KeyF'); await key('KeyF'); await key('Period'); await go(30); await snap('lobby');
+await key('KeyF'); await go(200); await snap('setup');
+await key('KeyF'); await go(30); await snap('intro'); await go(120); await snap('count');
+await go(1500); await snap('match');
+await key('Escape'); await snap('pause'); await key('Escape');
+await page.evaluate(`clonez.screen.sim.crews[2].score = 22; for (let i = 0; i < 40 && clonez.screen.sim && !clonez.screen.sim.over; i++) go(300, false); go(60)`); await snap('win');
+await go(260); await snap('results');
+await key('KeyD'); await key('KeyD'); await key('KeyD'); await key('KeyF'); await go(20);
+await key('KeyW'); await key('KeyF'); await go(20); await key('KeyG'); await key('Slash'); await snap('puzzles');
+await key('KeyF'); await go(60); await snap('puzzle1');
+await key('KeyD', 20); await key('ArrowDown', 20); await snap('puzzle1b'); await key('ArrowDown', 90); await snap('puzzle1c'); await go(170); await snap('puzzle2');
+await key('Escape'); for (let i = 0; i < 1; i++) await key('KeyS'); await key('KeyF'); await go(300); await snap('puzzle2show');
+await key('Escape'); await key('KeyW'); await key('KeyF'); await go(30); await key('Escape'); await go(10);
+await key('KeyF'); await go(40); await snap('tut1');
+console.log(errors.join('\n') || 'no errors');
+await close();

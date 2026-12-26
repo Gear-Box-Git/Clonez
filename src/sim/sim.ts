@@ -58,6 +58,7 @@ export class Sim {
     });
     if (puzzle) {
       for (const [x, y] of puzzle.start) this.addClone(this.crews[0], x, y, null);
+      for (const [x, y] of puzzle.rivals ?? []) this.addClone(this.crews[1], x, y, null);
       this.patterns.push({ id: this.nextPattern++, cells: this.grid.plates.map((p) => ({ ...p })), lit: 0, holder: null, progress: 0 });
     } else {
       const spots = this.spawnSpots();
@@ -70,7 +71,7 @@ export class Sim {
       if (mode === 'last') { this.planShrink(); this.shrinkAt = this.ticks(this.rules.shrinkStart); }
       else for (let i = 0; i < this.rules.patterns; i++) this.lightPattern();
     }
-    for (const c of this.crews) { c.stats.biggest = c.clones.length; for (const k of c.clones) k.setAt = 0; }
+    for (const c of this.crews) { c.stats.biggest = c.clones.length; for (const k of c.clones) { k.setAt = 0; k.motion.start = k.motion.end = -60; } }
     this.refreshFlags();
   }
 

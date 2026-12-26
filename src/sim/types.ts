@@ -50,6 +50,8 @@ export interface PuzzleDef {
   arena: ArenaDef;
   /** Starting bodies; the last one is the newest. */
   start: [number, number][];
+  /** Bodies of a sleeping rival crew (tutorial only). */
+  rivals?: [number, number][];
   /** Extra clones the pair may stamp. */
   budget: number;
   /** Fewest orders (hops + clones) that solve it, from the solver. */

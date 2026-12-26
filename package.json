@@ -6,7 +6,7 @@
   "description": "A couch party game where one stick moves your whole crew of clones.",
   "scripts": {
     "dev": "vite --open",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node -e \"fs.copyFileSync('dist/index.html','Clonez.html')\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
