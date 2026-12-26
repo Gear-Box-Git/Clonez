@@ -87,10 +87,10 @@ export const TICK_RATE = 60;
 export const CREWS = [
   { name: 'Fins', color: '#1ba6e6', ui: '#0077b0', text: '#ffffff', pad: '#7fcbee' },
   { name: 'Ears', color: '#ec1484', ui: '#d10f74', text: '#ffffff', pad: '#f79cca' },
-  { name: 'Bobbles', color: '#ffc21a', ui: '#ffcf00', text: '#15162a', pad: '#ffe08a' },
+  { name: 'Bobbles', color: '#ffcb12', ui: '#ffcf00', text: '#15162a', pad: '#ffe08a' },
   { name: 'Top Hats', color: '#1d1d22', ui: '#24242c', text: '#ffffff', pad: '#85859a' },
 ] as const;
 
 export const PALETTE = {
-  plate: '#2dff7a', wall: '#ff5a36', tile: '#f1efea', pillar: '#c3c1cd', ink: '#15162a', yellow: '#ffcf00', copycat: '#b9a7e8',
+  plate: '#2dff7a', wall: '#ff5a2c', tile: '#f1efea', pillar: '#c3c1cd', ink: '#15162a', yellow: '#ffcf00', copycat: '#b9a7e8',
 };

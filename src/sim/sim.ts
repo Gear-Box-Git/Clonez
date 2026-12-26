@@ -157,6 +157,12 @@ export class Sim {
     k.repeats++;
   }
 
+  /** Bodies that the current push would send into a hole. */
+  wouldFall(crew: number): number[] {
+    const d = this.control[crew].prev.dir;
+    return d === null ? [] : this.preview(this.crews[crew], d);
+  }
+
   private preview(c: Crew, order: Dir): number[] {
     const dirs = this.dirsFor(c, order);
     const res = resolveMoves(this.grid, c.clones, dirs, this.rivalTest(c));
