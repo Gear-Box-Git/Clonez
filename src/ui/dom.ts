@@ -16,18 +16,22 @@ export function h<K extends keyof HTMLElementTagNameMap = 'div'>(sel: string, pr
   return el as any;
 }
 
+// While somebody steers with keys or a controller, the resting mouse pointer lights nothing up (see .nav in style.css).
+addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) document.body.classList.remove('nav'); });
+
 export interface Item { el: HTMLElement; ok?: (n?: Nav) => void; side?: (d: -1 | 1) => void }
 
 /** A set of buttons that works the same with a mouse, a keyboard and a controller. */
 export class Focus {
   private items: Item[] = [];
   index = 0;
-  constructor(private sound: (s: 'move' | 'ok') => void) {}
+  constructor(readonly sound: (s: 'move' | 'ok') => void) {}
   add(item: Item): HTMLElement {
     this.items.push(item);
     const i = this.items.length - 1;
     item.el.classList.add('item');
-    item.el.addEventListener('pointerenter', () => { if (this.index !== i) this.set(i); });
+    // Only a mouse that really moves takes the focus. A menu that opens under a resting mouse must not steal it from a controller.
+    item.el.addEventListener('pointermove', (e) => { if (this.index !== i && (e.movementX || e.movementY)) this.set(i); });
     item.el.addEventListener('click', () => { this.set(i, false); if (item.ok) { this.sound('ok'); item.ok(); } });
     if (i === this.index) item.el.classList.add('on');
     return item.el;
@@ -42,6 +46,7 @@ export class Focus {
   get current(): Item | undefined { return this.items[this.index]; }
   /** Moves to the nearest item in that direction. Returns true when the press was used. */
   nav(n: Nav): boolean {
+    document.body.classList.add('nav');
     const cur = this.current;
     if (!cur) return false;
     if (n.kind === 'ok') { if (cur.ok) { this.sound('ok'); cur.ok(n); } return true; }

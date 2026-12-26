@@ -122,4 +122,10 @@ table { border-collapse: collapse; } th, td { text-align: left; padding: .5em 1e
 .card.puzzle { display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: calc(var(--u) * 10); padding: .5em .2em; } .card.puzzle b { font: 400 calc(var(--u) * 2.6)/1 'Bagel Fat One', sans-serif; } .card.puzzle span { font-size: .8em; line-height: 1.05; } .card.puzzle small { font-size: .85em; }
 .puzzles .foot { color: var(--ink); margin: 0; }
 .sorry { position: fixed; inset: 0; display: grid; place-items: center; background: #2438b5; color: #fff; font: 600 20px/1.5 system-ui; text-align: center; padding: 10vw; }
+/* Steering with keys or a controller: a resting mouse pointer lights nothing up */
+.nav .btn:hover:not(.on) { background: #fff; box-shadow: 0 .22em 0 #b9b7c4; transform: none; } .nav .panel .btn:hover:not(.on) { background: #ecebf2; } .nav .fresh:hover:not(.on) { background: #2dff7a; box-shadow: 0 .22em 0 #12a94a; }
+.pausebutton { position: absolute; right: calc(var(--u) * 1.3); top: calc(var(--u) * 1.6); font-size: calc(var(--u) * 1.6); padding: .6em .75em; opacity: .85; }
+kbd { font: inherit; font-weight: 800; display: inline-block; min-width: 1.6em; padding: 0 .4em; border-radius: .4em; background: #fff; color: var(--ink); box-shadow: 0 .14em 0 #b9b7c4; text-align: center; }
+.ask .half { flex-direction: column; gap: .2em; padding: 1em; min-width: calc(var(--u) * 25); } .ask .half b { font-size: calc(var(--u) * 3); } .ask .half:not(.in) { cursor: pointer; outline: calc(var(--u) * .25) dashed #b9b7c4; }
+.point { position: absolute; translate: -50% -100%; color: #fff; font-size: calc(var(--u) * 5); line-height: 1; -webkit-text-stroke: calc(var(--u) * .9) var(--ink); paint-order: stroke fill; animation: point .6s infinite alternate ease-in-out; } @keyframes point { to { transform: translateY(-28%); } }
 @media (prefers-reduced-motion: reduce) { .logo span, .place.won img { animation: none; } }

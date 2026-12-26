@@ -1,5 +1,5 @@
 import type { BotLevel } from '../ai/bot';
-import { CREWS } from '../config';
+import { CREWS, RULES } from '../config';
 import { deviceName, keyNames, type DeviceId, type Nav } from '../input/devices';
 import { ARENAS, arenaById } from '../sim/arenas';
 import { CHAPTERS, PUZZLES } from '../sim/puzzles';
@@ -13,6 +13,9 @@ import { TutorialScreen } from './tutorial';
 const focusFor = (app: App) => new Focus((s) => app.audio.ui(s));
 const button = (f: Focus, label: string, ok: (n?: Nav) => void, cls = '') => f.add({ el: h(`button.btn${cls}`, null, label), ok });
 
+/** The keys that join, drawn as keys: a lone full stop is easy to miss. */
+const joinKeys = () => [h('kbd', null, 'F'), ' ', h('kbd', null, '.'), ' or ', h('kbd', null, 'A')];
+
 /** A row with a value: left and right change it, OK goes to the next value. */
 function option<T>(f: Focus, label: string, values: readonly T[], get: () => T, set: (v: T) => void, show: (v: T) => string = String): HTMLElement {
   const val = h('span.val');
@@ -24,7 +27,7 @@ function option<T>(f: Focus, label: string, values: readonly T[], get: () => T, 
     draw();
   };
   const draw = () => { val.textContent = show(get()); };
-  const arrow = (d: -1 | 1) => h('button.arrow', { tabIndex: -1, 'aria-label': d < 0 ? 'Less' : 'More', onclick: (e: Event) => { e.stopPropagation(); turn(d); } }, d < 0 ? '◀' : '▶');
+  const arrow = (d: -1 | 1) => h('button.arrow', { tabIndex: -1, 'aria-label': d < 0 ? 'Less' : 'More', onclick: (e: Event) => { e.stopPropagation(); f.sound('move'); turn(d); } }, d < 0 ? '◀' : '▶');
   const el = h('div.option', null, h('span', null, label), h('span.pick', null, arrow(-1), val, arrow(1)));
   draw();
   return f.add({ el, ok: () => turn(1, true), side: (d) => turn(d) });
@@ -47,15 +50,24 @@ export function titleScreen(app: App): Screen {
   f.set(settings.learned ? 1 : 0, false);
   return { el, backdrop: true, nav: (n) => void f.nav(n) };
 }
+/** So a game can also be paused with nothing but a mouse. */
+export const pauseButton = (pause: () => void): HTMLElement => h('button.btn.pausebutton', { tabIndex: -1, 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: pause }, '❚❚');
+
 export function toggleFull(): void {
-  try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen().catch(() => {}); } catch { /* not allowed here */ }
+  try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen()
+    // Where the browser allows it, Esc still pauses the game in full screen. Holding Esc leaves full screen.
+    .then(() => (navigator as any).keyboard?.lock?.(['Escape'])).catch(() => {}); } catch { /* not allowed here */ }
 }
 
 // ---- Who is playing -------------------------------------------------------------------
 const seats: Seat[] = [0, 1, 2, 3].map((look) => ({ device: null, look }));
 
+/** Controllers that are gone give their place back. */
+const dropMissing = (app: App) => { for (const s of seats) if (s.device && !app.devices.connected(s.device)) s.device = null; };
+
 function lobby(app: App): Screen {
   app.audio.music('menu');
+  dropMissing(app);
   const row = h('div.seats');
   const note = h('p.foot');
   const go = h('button.btn.main', { onclick: () => next() }, 'Choose a game');
@@ -89,13 +101,13 @@ function lobby(app: App): Screen {
       return h('div.seat' + (s.device ? '.in' : ''), { style: `--c:${k.ui};--t:${k.text}`, onclick: () => { if (s.device) return; const kb = (['kb1', 'kb2'] as const).find((d) => !seats.some((q) => q.device === d)); if (kb) join(kb, i); } },
         h('img', { src: app.view.portrait(s.look, 320, s.device ? { armUp: 0.95, mouth: 0.8 } : { armUp: 0.05, mouth: 0, blink: 1 }), alt: '' }),
         h('b', null, k.name),
-        s.device ? h('span.dev', null, `Player ${++p}`, h('small', null, deviceName(s.device))) : h('span.dev', null, 'Press clone to join', h('small', null, 'or a computer plays')),
-        keys && h('span.keys', null, `Move ${keys.move}`, h('br'), `Clone ${keys.clone}   Shove ${keys.shove}`),
+        s.device ? h('span.dev', null, `Player ${++p}`, h('small', null, deviceName(s.device))) : h('span.dev', null, 'Join: ', ...joinKeys(), h('small', null, 'or a computer plays')),
+        keys && h('span.keys', null, `Move ${keys.move}`, h('br'), 'Clone ', h('kbd', null, keys.clone), '  shove ', h('kbd', null, keys.shove)),
         s.device && h('span.swap', null, h('button.arrow', { tabIndex: -1, 'aria-label': 'Previous crew', onclick: (e: Event) => { e.stopPropagation(); swap(i, -1); } }, '◀'), ' crew ', h('button.arrow', { tabIndex: -1, 'aria-label': 'Next crew', onclick: (e: Event) => { e.stopPropagation(); swap(i, 1); } }, '▶'),
           h('button.arrow', { tabIndex: -1, 'aria-label': 'Leave', onclick: (e: Event) => { e.stopPropagation(); leave(s); } }, '✕')));
     }));
     go.classList.toggle('on', humans() > 0);
-    note.textContent = humans() ? 'Everyone in? Press clone again to go on. Left and right change your crew.' : 'Keyboard left: F.   Keyboard right: full stop.   Controller: A.';
+    note.textContent = humans() ? 'Everyone in? Press the same key again to go on. Left and right change your crew.' : 'To join, press F on the left of the keyboard, the full stop on the right, or A on a controller.';
   };
   draw();
   return {
@@ -131,12 +143,14 @@ export function playing(): Seat[] {
 
 export function setupScreen(app: App): Screen {
   app.audio.music('menu');
+  dropMissing(app);
   const f = focusFor(app);
   const text = h('p.modetext'), about = h('p.arenatext');
   const start = () => {
     const arena = settings.arena === 'any' ? ARENAS[Math.floor(Math.random() * ARENAS.length)].id : settings.arena;
     app.audio.ui('start');
     app.show(new MatchScreen(app, { mode: settings.mode, arena, seats: playing(), level: settings.level, rules: houseRules() }));
+    app.devices.letGo();
   };
   const back = () => { app.audio.ui('back'); app.show(lobby(app)); };
   const startBtn = button(f, 'Start', start, '.main');
@@ -160,7 +174,10 @@ export function setupScreen(app: App): Screen {
       option(f, 'Crews', [2, 3, 4].filter((n) => n >= people), () => settings.crews, (v) => { settings.crews = v; save(); }, (v) => { const c = v - seats.filter((s) => s.device).length; return c > 0 ? `${v}  (${c} computer${c > 1 ? 's' : ''})` : String(v); }),
       option(f, 'Computer skill', LEVELS, () => settings.level, (v) => { settings.level = v; save(); }, (v) => levelName[v]),
       h('div.row', null, button(f, 'Back', back, '.small'), button(f, 'House rules', () => app.openOverlay(rulesMenu(app)), '.small'), startBtn)));
-  return { el, backdrop: true, nav: (n) => { if (n.kind === 'back') back(); else if (n.kind === 'start') { if (n.device.startsWith('pad')) start(); else back(); } else f.nav(n); } };
+  return {
+    el, backdrop: true, nav: (n) => { if (n.kind === 'back') back(); else if (n.kind === 'start') { if (n.device.startsWith('pad')) start(); else back(); } else f.nav(n); },
+    onUnplug: (d) => { if (seats.some((s) => s.device === d)) { app.audio.ui('leave'); app.show(setupScreen(app)); } },
+  };
 }
 
 // ---- Overlays --------------------------------------------------------------------------
@@ -171,12 +188,13 @@ function overlay(app: App, f: Focus, title: string, kids: (HTMLElement | false |
 function rulesMenu(app: App): Screen {
   const f = focusFor(app);
   const opt = <K extends 'winScore' | 'minutes' | 'maxClones' | 'charge'>(label: string, k: K, v: number[], show?: (n: number) => string) => option(f, label, v, () => settings[k], (x) => { settings[k] = x; save(); }, show);
-  const make = (): Screen => overlay(app, f, 'House rules', [
-    opt('Points to win', 'winScore', [10, 15, 20, 23, 30, 40]), opt('Time limit', 'minutes', [2, 3, 4, 5, 8], (n) => `${n} minutes`),
-    opt('Biggest crew', 'maxClones', [3, 4, 5, 6], (n) => `${n} bodies`), opt('New clone every', 'charge', [1.5, 2, 3, 4, 5], (n) => `${n} seconds`),
+  // The standard value is always one of the choices, whatever config.ts says.
+  const list = (standard: number, ...v: number[]) => [...new Set([standard, ...v])].sort((a, b) => a - b);
+  return overlay(app, f, 'House rules', [
+    opt('Points to win', 'winScore', list(RULES.winScore, 10, 15, 20, 30, 40)), opt('Time limit', 'minutes', list(RULES.matchTime / 60, 2, 3, 4, 5, 8), (n) => `${n} minutes`),
+    opt('Biggest crew', 'maxClones', list(RULES.maxClones, 3, 4, 5, 6), (n) => `${n} bodies`), opt('New clone every', 'charge', list(RULES.chargeTime, 1.5, 2, 3, 4, 5), (n) => `${n} seconds`),
     h('div.row', null, button(f, 'Back to standard', () => { resetRules(); app.closeOverlay(); app.openOverlay(rulesMenu(app)); }, '.small'), button(f, 'Done', () => app.closeOverlay(), '.main')),
   ]);
-  return make();
 }
 
 function settingsMenu(app: App): Screen {
@@ -194,10 +212,11 @@ function settingsMenu(app: App): Screen {
 
 function controlsMenu(app: App): Screen {
   const f = focusFor(app);
+  const sony = (['pad0', 'pad1', 'pad2', 'pad3'] as const).some((d) => app.devices.connected(d) && keyNames(d).clone === '✕');
   const row = (...c: string[]) => h('tr', null, ...c.map((t, i) => h(i ? 'td' : 'th', null, t)));
   return overlay(app, f, 'Controls', [
-    h('table', null, row('', 'Move', 'Clone', 'Shove'), row('Keyboard left', 'W A S D', 'F or Space', 'G or E'), row('Keyboard right', 'Arrow keys', '. or Num 1', '/ or Num 2'), row('Controller', 'Stick or cross', 'A, RB or RT', 'X, B, LB or LT')),
-    h('p', null, 'Clone: point to a side and press. Or hold it, choose a side, and let go. Pause: Esc, or Start on a controller.'),
+    h('table', null, row('', 'Move', 'Clone', 'Shove'), row('Keyboard left', 'W A S D', 'F or Space', 'G or E'), row('Keyboard right', 'Arrow keys', '. or Num 1', '/ or Num 2'), sony ? row('Controller', 'Stick or cross', '✕, R1 or R2', '□, ○, L1 or L2') : row('Controller', 'Stick or cross', 'A, RB or RT', 'X, B, LB or LT')),
+    h('p', null, 'Clone: point to a side and press. Or hold it, choose a side, and let go. Pause: Esc or P, or Start on a controller.'),
     button(f, 'Done', () => app.closeOverlay(), '.main'),
   ]);
 }
@@ -205,11 +224,23 @@ function controlsMenu(app: App): Screen {
 export function pauseMenu(app: App, o: { note: string; restart: () => void; quit?: () => void; extra?: { label: string; run: () => void } }): Screen {
   const f = focusFor(app);
   app.audio.duck(true);
+  // Whoever was aiming a clone starts over. Letting go during the break must not stamp one.
+  const game = app.screen as unknown as { sim?: { crews: { aiming: boolean; ghost: unknown }[] }; setup?: MatchSetup; pair?: DeviceId[] } | null;
+  for (const c of game?.sim?.crews ?? []) { c.aiming = false; c.ghost = null; }
+  const note = h('p', { hidden: !o.note }, o.note);
+  const used = [...(game?.setup?.seats.map((q) => q.device) ?? []), ...(game?.pair ?? [])];
+  const missing = new Set<DeviceId>();
+  const gone = (d: DeviceId) => { missing.add(d); note.textContent = `${deviceName(d)} is unplugged. Plug it back in and press a button.`; note.hidden = false; };
+  for (const d of used) if (d && !app.devices.connected(d)) gone(d);
   const s = overlay(app, f, 'Paused', [
-    o.note ? h('p', null, o.note) : null, button(f, 'Carry on', () => app.closeOverlay(), '.main'), o.extra ? button(f, o.extra.label, o.extra.run) : null, button(f, 'Start again', o.restart),
+    note, button(f, 'Carry on', () => app.closeOverlay(), '.main'), o.extra ? button(f, o.extra.label, o.extra.run) : null, button(f, 'Start again', o.restart),
     button(f, 'Controls', () => app.openOverlay(controlsMenu(app))), button(f, 'Settings', () => app.openOverlay(settingsMenu(app))), button(f, 'Leave', o.quit ?? (() => app.show(titleScreen(app)))),
   ]);
-  s.leave = () => app.audio.duck(false);
+  s.leave = () => { app.audio.duck(false); app.devices.letGo(); };
+  s.onUnplug = (d) => { if (used.includes(d)) gone(d); };
+  s.update = () => {
+    for (const d of missing) if (app.devices.connected(d)) { missing.delete(d); note.textContent = `${deviceName(d)} is back.`; }
+  };
   return s;
 }
 
@@ -234,7 +265,12 @@ export function resultsScreen(app: App, setup: MatchSetup, r: { score: number[];
   const aw = awards(r.stats);
   const order = r.score.map((_, i) => i).sort((a, b) => Number(r.winners.includes(b)) - Number(r.winners.includes(a)) || r.score[b] - r.score[a]);
   const names = r.winners.map((w) => CREWS[setup.seats[w].look].name);
-  const again = (arena: string) => { app.audio.ui('start'); app.show(new MatchScreen(app, { ...setup, arena })); };
+  const again = (arena: string) => { app.audio.ui('start'); 
+    // A controller that has gone since then is played by the computer.
+    const now = setup.seats.map((s) => ({ ...s, device: s.device && app.devices.connected(s.device) ? s.device : null }));
+    app.show(new MatchScreen(app, { ...setup, seats: now, arena }));
+    app.devices.letGo();
+  };
   const next = ARENAS[(ARENAS.findIndex((a) => a.id === setup.arena) + 1) % ARENAS.length];
   const max = Math.max(1, ...r.score);
   const el = h('div.screen.results', null,
@@ -248,26 +284,58 @@ export function resultsScreen(app: App, setup: MatchSetup, r: { score: number[];
     h('div.row', null, button(f, 'Play again', () => again(setup.arena), '.main'), button(f, `Next: ${next.name}`, () => again(next.id)), button(f, 'Change game', () => app.show(setupScreen(app))), button(f, 'Main menu', () => app.show(titleScreen(app)))));
   // Ignore the first moment, so nobody skips the results by mashing.
   let open = 0;
-  return { el, backdrop: true, update: (dt) => { open += dt; }, nav: (n) => { if (open < 0.7) return; if (n.kind === 'back' || n.kind === 'start') return; f.nav(n); } };
+  return { el, backdrop: true, update: (dt) => { open += dt; }, nav: (n) => { if (open < 0.7) return; if (n.kind === 'back') { app.audio.ui('back'); app.show(setupScreen(app)); } else if (n.kind !== 'start') f.nav(n); } };
 }
 
 // ---- One big crew ---------------------------------------------------------------------------
-const pair: DeviceId[] = [];
+/** Who steers: the first one left and right, the second one up and down. One entry means one person does both. */
+let pair: DeviceId[] = [];
+
+/** Asks who steers what, then calls `done`. */
+function pairMenu(app: App, first: DeviceId, done: () => void, label: string): Screen {
+  const f = focusFor(app);
+  let who: DeviceId[] = pair.length ? [...pair] : [first];
+  const halves = h('div.pair.ask'), note = h('p');
+  const go = h('button.btn.main.on', { onclick: () => finish() });
+  const other = h('button.btn.small', { onclick: () => swap() }, 'Swap');
+  const close = () => { app.audio.ui('back'); app.closeOverlay(); };
+  const finish = () => { app.audio.ui('ok'); pair = who; app.closeOverlay(); done(); };
+  const join = (d: DeviceId) => { if (who.length < 2 && !who.includes(d)) { who.push(d); app.audio.ui('join'); app.devices.rumble(d, 0.5, 120); draw(); } };
+  const swap = () => { if (who.length === 2) { who.reverse(); app.audio.ui('move'); draw(); } };
+  const draw = () => {
+    const half = (i: number, what: string) => {
+      const d = who[i];
+      return h('div.half' + (d ? '.in' : '.item'), { onclick: () => { if (!d) { const k = (['kb1', 'kb2'] as const).find((q) => !who.includes(q)); if (k) join(k); } } },
+        h('b', null, what), d ? h('span', null, `Player ${i + 1}: ${deviceName(d)}`) : h('span', null, 'Player 2: press ', ...joinKeys()));
+    };
+    halves.replaceChildren(half(0, '◀ ▶'), half(1, '▲ ▼'));
+    go.textContent = who.length === 2 ? label : 'Play alone';
+    other.hidden = who.length < 2;
+    note.textContent = who.length === 2 ? 'Left and right swap the two jobs.' : 'Best with two people, each with their own keys or controller. Alone, you steer both ways.';
+  };
+  draw();
+  const s = overlay(app, f, 'Who steers what?', [halves, note, h('div.row', null, h('button.btn.small', { onclick: close }, 'Back'), other, go)]);
+  s.nav = (n) => {
+    const i = who.indexOf(n.device);
+    if (n.kind === 'ok') { if (i < 0 && who.length < 2) join(n.device); else finish(); }
+    else if (n.kind === 'start') close();
+    else if (n.kind === 'back') { if (i === 1) { who.pop(); app.audio.ui('leave'); draw(); } else close(); }
+    else if (n.kind === 'left' || n.kind === 'right') swap();
+  };
+  s.onUnplug = (d) => { if (!who.includes(d)) return; who = who.filter((q) => q !== d); if (who.length) draw(); else close(); };
+  return s;
+}
 
 export function puzzleSelect(app: App, at?: number): Screen {
   app.audio.music('menu');
   const f = focusFor(app);
-  const who = h('div.pair'), info = h('p.foot');
-  const draw = () => {
-    const slot = (i: number, what: string) => h('div.half' + (pair[i] ? '.in' : ''), null, h('b', null, what), h('span', null, pair[i] ? `Player ${i + 1}: ${deviceName(pair[i])}` : 'Press shove to join'));
-    who.replaceChildren(slot(0, '◀ ▶'), slot(1, '▲ ▼'));
-    info.textContent = pair.length === 2 ? 'Two players, one crew. Press shove to leave.' : pair.length === 1 ? 'A second player presses shove to join. Alone, you steer both ways.' : 'Each player presses shove (G, / or B on a controller) to join. Alone? Just pick a puzzle.';
-  };
+  const info = h('span');
+  pair = pair.filter((d) => app.devices.connected(d));
+  const draw = () => { info.textContent = pair.length === 2 ? `◀ ▶ ${deviceName(pair[0])}     ▲ ▼ ${deviceName(pair[1])}` : pair.length ? `Alone: ${deviceName(pair[0])}` : 'Who steers what?'; };
   draw();
   const play = (i: number, n?: Nav) => {
-    const a = pair[0] ?? n?.device ?? app.devices.last;
-    app.audio.ui('start');
-    app.show(new PuzzleScreen(app, i, [a, pair[1] ?? a]));
+    const go = () => { app.audio.ui('start'); app.show(new PuzzleScreen(app, i, [pair[0], pair[1] ?? pair[0]])); };
+    if (pair.length) go(); else app.openOverlay(pairMenu(app, n?.device ?? app.devices.last, go, 'Start'));
   };
   const total = PUZZLES.reduce((s, _, i) => s + (settings.stars[i] ?? 0), 0);
   let first = -1;
@@ -278,17 +346,11 @@ export function puzzleSelect(app: App, at?: number): Screen {
   }))));
   const back = () => { app.audio.ui('back'); app.show(titleScreen(app)); };
   const el = h('div.screen.puzzles', null, h('div.panel.wide', null, h('div.head', null, h('h2', null, 'One big crew'), h('span.total', null, `★ ${total} / ${PUZZLES.length * 3}`)),
-    h('p', null, 'You share every clone. One player steers left and right, the other up and down.'), who, h('div.chapters', null, ...groups), h('div.row', null, button(f, 'Back', back, '.small'), info)));
+    h('p', null, 'You share every clone. One player steers left and right, the other up and down.'), h('div.chapters', null, ...groups),
+    h('div.row', null, button(f, 'Back', back, '.small'), f.add({ el: h('button.btn.small', null, info), ok: (n) => app.openOverlay(pairMenu(app, n?.device ?? app.devices.last, draw, 'Done')) }))));
   queueMicrotask(() => f.set(at ?? Math.max(0, first), false));
   return {
-    el, backdrop: true,
-    nav(n) {
-      if (n.kind === 'back') {
-        const i = pair.indexOf(n.device);
-        if (n.device.startsWith('kb') || n.device.startsWith('pad')) { if (i >= 0) { pair.splice(i, 1); app.audio.ui('leave'); } else if (pair.length < 2) { pair.push(n.device); app.audio.ui('join'); } draw(); }
-      } else if (n.kind === 'start') back();
-      else f.nav(n);
-    },
-    onUnplug(d) { const i = pair.indexOf(d); if (i >= 0) { pair.splice(i, 1); draw(); } },
+    el, backdrop: true, nav(n) { if (n.kind === 'back' || n.kind === 'start') back(); else f.nav(n); },
+    onUnplug(d) { pair = pair.filter((q) => q !== d); draw(); },
   };
 }
