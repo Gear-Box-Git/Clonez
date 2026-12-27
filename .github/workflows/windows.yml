@@ -37,3 +37,20 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: pictures, path: .shots/, include-hidden-files: true }
+
+  # A new version number in package.json, once it is on main, becomes a release with both files.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          version="v$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | jq -r .version)"
+          if gh release view "$version" >/dev/null 2>&1; then echo "$version is already out"; exit 0; fi
+          gh run download "$GITHUB_RUN_ID" -n Clonez -D files
+          gh release create "$version" files/Clonez.exe files/Clonez.zip --target "$GITHUB_SHA" --title "Clonez ${version#v}" \
+            --notes "Windows: download Clonez.exe and double-click it. It is not signed, so Windows may ask: choose More info, then Run anyway. Any computer: unzip Clonez.zip and open Clonez.html. Friends who play online together need the same version."

@@ -7,8 +7,8 @@ Cover the glowing plates before your friends do. A clone that is blocked stays p
 
 ## Play (Windows, Mac or Linux)
 
-1. Download **`Clonez.html`** (on GitHub: open the file, then press the download button).
-2. Double-click it. It opens in your browser. Chrome or Edge is best.
+1. Download **`Clonez.zip`** (or `Clonez.exe` for Windows) from [Releases](https://github.com/Gear-Box-Git/Clonez/releases/latest), and unzip it to get `Clonez.html`.
+2. Double-click `Clonez.html`. It opens in your browser. Chrome or Edge is best.
 3. Choose **Learn to play** the first time. It takes about three minutes.
 
 Nothing to install, and no internet needed for playing on one screen. Plug in controllers before or during play and press a button to wake them up.
@@ -62,6 +62,6 @@ npx tsx tools/online.ts        # plays online between three browsers on this mac
 npx tsx tools/tournament.ts   # hundreds of computer matches, to check balance
 ```
 
-GitHub also builds `Clonez.exe` and `Clonez.zip` on Windows for every change: open the newest run under **Actions**, then **Artifacts**.
+GitHub also builds `Clonez.exe` and `Clonez.zip` on Windows for every change (open a run under **Actions**, then **Artifacts**). A new version number in `package.json` becomes a release once it is on `main`.
 
 Built with TypeScript, three.js and Web Audio. Fonts: Bagel Fat One and Figtree (SIL Open Font License).
