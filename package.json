@@ -1,6 +1,6 @@
 {
   "name": "clonez",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "A couch party game where one stick moves your whole crew of clones.",
@@ -12,19 +12,20 @@
     "exe": "npm run build && node -e \"fs.copyFileSync('Clonez.html','desktop/Clonez.html')\" && electron-builder --win portable --x64 --publish never"
   },
   "devDependencies": {
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource/bagel-fat-one": "^6.0.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "puppeteer-core": "^25.19.0",
+    "three": "^0.188.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.2",
-    "@fontsource-variable/figtree": "^6.0.0",
-    "@fontsource/bagel-fat-one": "^6.0.0",
-    "three": "^0.188.0"
+    "vitest": "^5.1.2"
   },
   "main": "desktop/main.cjs",
   "build": {
@@ -35,8 +36,7 @@
       "output": "release"
     },
     "files": [
-      "desktop/**",
-      "!node_modules/**"
+      "desktop/**"
     ],
     "electronLanguages": [
       "en-US"
@@ -45,5 +45,8 @@
       "icon": "desktop/icon.png",
       "target": "portable"
     }
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

@@ -1,0 +1,37 @@
+# Tests the game, makes Clonez.exe and Clonez.zip on Windows, and plays them online. The files are under "Artifacts" on the run's page.
+name: Windows build
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'windows-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test -- --testTimeout=60000
+      - run: npm run exe
+      - name: Make Clonez.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item release/Clonez.exe out/
+          Compress-Archive -Path Clonez.html, desktop/how-to-play.txt -DestinationPath out/Clonez.zip
+      - name: Start Clonez.exe and play on the network
+        run: npx tsx tools/windows-check.ts lan
+      - name: Play over the internet
+        # Uses the public meeting points, which may be down. That should not stop a build.
+        continue-on-error: true
+        run: npx tsx tools/windows-check.ts internet
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Clonez, path: out/, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: .shots/ }

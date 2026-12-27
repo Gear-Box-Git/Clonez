@@ -27,6 +27,8 @@ interface Actor {
   toy: Toy;
   x: number; z: number; sx: number; sz: number;
   motion: Motion | null;
+  /** When its motion began here on screen. */
+  from: number;
   yaw: number;
   /** Squash spring: 0 at rest, negative is flat. */
   sq: number; sv: number;
@@ -412,15 +414,19 @@ export class GameView {
     let a = this.actors.get(b.id);
     const m = b.motion;
     if (!a) {
-      a = { toy: new Toy(look), x: this.wx(m.fx), z: this.wz(m.fy), sx: 0, sz: 0, motion: null, yaw: YAW[b.facing], sq: 0, sv: 0, lean: 0, lv: 0, squish: 0, landed: true, seen: 0, wasGhost: false };
+      a = { toy: new Toy(look), x: this.wx(m.fx), z: this.wz(m.fy), sx: 0, sz: 0, motion: null, from: 0, yaw: YAW[b.facing], sq: 0, sv: 0, lean: 0, lv: 0, squish: 0, landed: true, seen: 0, wasGhost: false };
       this.actors.set(b.id, a);
     }
     a.seen = this.frameNo;
-    if (a.motion !== m) {
+    // Online the same motion comes again as a new object, sometimes a tick or two off.
+    const was = a.motion;
+    if (!was || (was !== m && (was.kind !== m.kind || was.tx !== m.tx || was.ty !== m.ty || Math.abs(was.start - m.start) > 5))) {
+      // News from another machine arrives when the hop is already half over. Play it from here, a bit quicker, instead of jumping.
+      a.from = now - m.start > 1.6 && m.kind !== 'idle' && a.motion ? now : m.start;
       a.motion = m; a.sx = a.x; a.sz = a.z; a.landed = false;
       if (m.kind === 'spawn' && m.fx === m.tx && m.fy === m.ty) { a.sx = this.wx(m.tx); a.sz = this.wz(m.ty); }
     }
-    const t = clamp01((now - m.start) / Math.max(1, m.end - m.start));
+    const from = Math.max(a.from, m.start), t = clamp01((now - from) / Math.max(1, m.end - from, a.from > m.start ? 5 : 1));
     const tx = this.wx(m.tx), tz = this.wz(m.ty), arc = Math.sin(Math.PI * t);
     let y = 0, grow = 1, roll = 0, spin = 0, turn = YAW[b.facing];
     const back = m.kind === 'spawn' && b.protectedUntil > 0;
@@ -432,10 +438,10 @@ export class GameView {
       a.x = lerp(a.sx, tx, k); a.z = lerp(a.sz, tz, k);
       if (m.kind === 'hop') y = arc * 0.36;
       else if (m.kind === 'shoved') { y = arc * 0.22; roll = -arc * 0.62; }
-      else if (back) { const g = clamp01((now - m.start) / 17); y = 6 * (1 - g * g); ended = g >= 1; }
+      else if (back) { const g = clamp01((now - from) / 17); y = 6 * (1 - g * g); ended = g >= 1; }
       else if (m.kind === 'spawn') {
         // Squeezed out of the parent like toothpaste, then plop.
-        const g = clamp01((now - m.start) / 17);
+        const g = clamp01((now - from) / 17);
         grow = g < 1 ? 0.3 + 0.7 * easeOut(g) * (1 + Math.sin(g * Math.PI) * 0.22) : 1;
         y = Math.sin(Math.PI * clamp01(g)) * (m.fx === m.tx && m.fy === m.ty ? 0.5 : 0.34);
         ended = g >= 1;
@@ -457,7 +463,7 @@ export class GameView {
       if (!a.landed && t > 0.4) { a.landed = true; a.sv = 2.6; }
     } else if (m.kind === 'fall') {
       // Hop out with everyone else, hang there for a moment, then go.
-      const s = (now - m.start) / 60, hop = sim.rules.hopTime, hang = 0.24;
+      const s = (now - from) / 60, hop = sim.rules.hopTime, hang = 0.24;
       const over = m.fx !== m.tx || m.fy !== m.ty;
       const k = over ? easeOut(clamp01(s / hop)) : 1;
       a.x = lerp(a.sx, tx, k); a.z = lerp(a.sz, tz, k);

@@ -37,6 +37,8 @@ export class Focus {
     return item.el;
   }
   clear(): void { this.items = []; }
+  /** Keeps only the first n items. */
+  cut(n: number): void { this.items.length = Math.min(n, this.items.length); if (this.index >= n) this.set(n - 1, false); }
   set(i: number, sound = true): void {
     if (sound && i !== this.index) this.sound('move');
     this.index = i;

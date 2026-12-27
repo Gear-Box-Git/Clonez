@@ -1,6 +1,11 @@
+/** Distance. Math.hypot may differ in the last digit from one browser to the next, and online every machine must get the same answer. */
+export const dist = (x: number, y: number): number => Math.sqrt(x * x + y * y);
+
 /** Small seeded random source, so every match can be replayed exactly. */
 export class Rng {
   constructor(private s: number) { this.s = s >>> 0 || 1; }
+  get state(): number { return this.s; }
+  set state(s: number) { this.s = s >>> 0; }
   next(): number {
     let t = (this.s += 0x6d2b79f5);
     t = Math.imul(t ^ (t >>> 15), t | 1);

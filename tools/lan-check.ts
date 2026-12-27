@@ -1,0 +1,21 @@
+/** The Windows app's door by itself: finding a game on the network, handing out the page, passing messages, closing. */
+import { createRequire } from 'node:module';
+import WebSocket from 'ws';
+const { createLan } = createRequire(import.meta.url)('../desktop/lan.cjs');
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const heard: any[] = [], found: any[] = [], ports = { port: 5330, shout: 5329, also: ['127.255.255.255'] };
+const a = createLan('Clonez.html', (e: any) => heard.push(e), ports), b = createLan('Clonez.html', (e: any) => found.push(e), ports);
+b.search(true);
+const o = await a.open({ name: 'Hana', players: 1, version: 'x' });
+const second = createLan('Clonez.html', () => {}, ports), o2 = await second.open({ name: 'Two', players: 1, version: 'x' });
+await wait(1500);
+console.log('open', o, 'second takes the next port:', o2?.port === o.port + 1, 'found:', JSON.stringify(found.at(-1)));
+const page = await fetch(`http://127.0.0.1:${o.port}/`), other = await fetch(`http://127.0.0.1:${o.port}/../package.json`);
+console.log('page', page.status, page.url, (await page.text()).length, 'anything else', other.status);
+const ws = new WebSocket(`ws://127.0.0.1:${o.port}/play`), got: string[] = [];
+ws.on('message', (d) => got.push(String(d))); await new Promise((r) => ws.on('open', r));
+ws.send('hi'); await wait(100); a.send(heard[0].id, 'hello'); await wait(100);
+console.log(JSON.stringify(heard), got);
+a.shut(); second.shut(); await wait(4800);
+console.log('gone:', JSON.stringify(found.at(-1)), 'socket closed:', ws.readyState === 3);
+b.search(false);

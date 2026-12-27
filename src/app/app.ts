@@ -21,6 +21,8 @@ export interface Screen {
   roomBelow?: boolean;
   onUnplug?(d: DeviceId): void;
   onHidden?(): void;
+  /** Goes on under menus and in the background, because others are playing too. */
+  live?: boolean;
   /** Where this screen plays. Menus that follow keep the same arena behind them. */
   arena?: string;
 }
@@ -94,6 +96,16 @@ export class App {
       this.view.render(Math.min(1, this.acc / STEP), dt);
     };
     requestAnimationFrame(loop);
+    // Browsers stop drawing a window nobody can see. An online match has to go on all the same, so a worker keeps time for it.
+    try {
+      const worker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'], { type: 'text/javascript' })));
+      worker.onmessage = () => {
+        if (!document.hidden || !this.screen?.live || this.manual) return;
+        const t = performance.now(), dt = Math.min(0.1, (t - this.last) / 1000);
+        this.last = t;
+        this.frame(dt, t / 1000);
+      };
+    } catch { /* then it waits until the window is back */ }
   }
 
   frame(dt: number, now: number): void {
@@ -109,7 +121,7 @@ export class App {
       }
     }
     this.screen?.update?.(dt);
-    if (this.covered && !this.back) this.acc = 0;
+    if (this.covered && !this.back && !this.screen?.live) this.acc = 0;
     this.overlays.at(-1)?.update?.(dt);
     this.devices.consumed();
   }

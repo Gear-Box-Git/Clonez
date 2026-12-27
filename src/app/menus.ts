@@ -5,7 +5,8 @@ import { ARENAS, arenaById } from '../sim/arenas';
 import { CHAPTERS, PUZZLES } from '../sim/puzzles';
 import { Focus, h } from '../ui/dom';
 import type { App, Screen } from './app';
-import { MatchScreen, type MatchSetup, type Seat, type Stats } from './match';
+import { MatchScreen, type MatchSetup, type Result, type Seat, type Stats } from './match';
+import { onlineMenu } from './online';
 import { PuzzleScreen } from './puzzle';
 import { houseRules, resetRules, save, settings } from './settings';
 import { TutorialScreen } from './tutorial';
@@ -13,11 +14,11 @@ import { TutorialScreen } from './tutorial';
 /** Only there in the Windows version (desktop/). */
 const desktop = (window as unknown as { desktop?: { fullScreen(): void; quit(): void } }).desktop;
 
-const focusFor = (app: App) => new Focus((s) => app.audio.ui(s));
-const button = (f: Focus, label: string, ok: (n?: Nav) => void, cls = '') => f.add({ el: h(`button.btn${cls}`, null, label), ok });
+export const focusFor = (app: App) => new Focus((s) => app.audio.ui(s));
+export const button = (f: Focus, label: string, ok: (n?: Nav) => void, cls = '') => f.add({ el: h(`button.btn${cls}`, null, label), ok });
 
 /** The keys that join, drawn as keys: a lone full stop is easy to miss. */
-const joinKeys = () => [h('kbd', null, 'F'), ' ', h('kbd', null, '.'), ' or ', h('kbd', null, 'A')];
+export const joinKeys = () => [h('kbd', null, 'F'), ' ', h('kbd', null, '.'), ' or ', h('kbd', null, 'A')];
 
 /** A row with a value: left and right change it, OK goes to the next value. */
 function option<T>(f: Focus, label: string, values: readonly T[], get: () => T, set: (v: T) => void, show: (v: T) => string = String): HTMLElement {
@@ -46,7 +47,7 @@ export function titleScreen(app: App): Screen {
   const learn = button(f, 'Learn to play', () => app.show(new TutorialScreen(app)));
   const play = button(f, 'Party game', () => app.show(lobby(app)), '.main');
   const el = h('div.screen.title', null, logo, h('p.tagline', null, 'One stick. All of your clones.'),
-    h('nav', null, play, button(f, 'One big crew', () => app.show(puzzleSelect(app))), learn, button(f, 'Settings', () => app.openOverlay(settingsMenu(app))),
+    h('nav', null, play, button(f, 'One big crew', () => app.show(puzzleSelect(app))), button(f, 'Play online', () => app.show(onlineMenu(app))), learn, button(f, 'Settings', () => app.openOverlay(settingsMenu(app))),
       button(f, 'Full screen', () => toggleFull()), desktop ? button(f, 'Quit', () => desktop.quit()) : null),
     h('p.foot', null, settings.learned ? 'Keyboard, controllers and mouse all work here.' : 'New here? Learn to play takes about three minutes.'));
   if (!settings.learned) learn.classList.add('fresh');
@@ -68,6 +69,18 @@ const seats: Seat[] = [0, 1, 2, 3].map((look) => ({ device: null, look }));
 
 /** Controllers that are gone give their place back. */
 const dropMissing = (app: App) => { for (const s of seats) if (s.device && !app.devices.connected(s.device)) s.device = null; };
+
+/** One crew in the lobby. `device` is set when this machine steers it. */
+export function seatCard(app: App, s: { look: number; joined: boolean; device: DeviceId | null; title: string; small: string; join(): void; swap(d: -1 | 1): void; leave(): void }): HTMLElement {
+  const k = CREWS[s.look], keys = s.device ? keyNames(s.device) : null;
+  const small = (text: string, label: string, run: () => void) => h('button.arrow', { tabIndex: -1, 'aria-label': label, onclick: (e: Event) => { e.stopPropagation(); run(); } }, text);
+  return h('div.seat' + (s.joined ? '.in' : ''), { style: `--c:${k.ui};--t:${k.text}`, onclick: () => { if (!s.joined) s.join(); } },
+    h('img', { src: app.view.portrait(s.look, 320, s.joined ? { armUp: 0.95, mouth: 0.8 } : { armUp: 0.05, mouth: 0, blink: 1 }), alt: '' }),
+    h('b', null, k.name),
+    s.joined ? h('span.dev', null, s.title, h('small', null, s.small)) : h('span.dev', null, 'Join: ', ...joinKeys(), h('small', null, 'or a computer plays')),
+    keys && h('span.keys', null, `Move ${keys.move}`, h('br'), 'Clone ', h('kbd', null, keys.clone), '  shove ', h('kbd', null, keys.shove)),
+    s.device && h('span.swap', null, small('◀', 'Previous crew', () => s.swap(-1)), ' crew ', small('▶', 'Next crew', () => s.swap(1)), small('✕', 'Leave', () => s.leave())));
+}
 
 function lobby(app: App): Screen {
   app.audio.music('menu');
@@ -100,16 +113,10 @@ function lobby(app: App): Screen {
   };
   const draw = () => {
     let p = 0;
-    row.replaceChildren(...seats.map((s, i) => {
-      const k = CREWS[s.look], keys = s.device ? keyNames(s.device) : null;
-      return h('div.seat' + (s.device ? '.in' : ''), { style: `--c:${k.ui};--t:${k.text}`, onclick: () => { if (s.device) return; const kb = (['kb1', 'kb2'] as const).find((d) => !seats.some((q) => q.device === d)); if (kb) join(kb, i); } },
-        h('img', { src: app.view.portrait(s.look, 320, s.device ? { armUp: 0.95, mouth: 0.8 } : { armUp: 0.05, mouth: 0, blink: 1 }), alt: '' }),
-        h('b', null, k.name),
-        s.device ? h('span.dev', null, `Player ${++p}`, h('small', null, deviceName(s.device))) : h('span.dev', null, 'Join: ', ...joinKeys(), h('small', null, 'or a computer plays')),
-        keys && h('span.keys', null, `Move ${keys.move}`, h('br'), 'Clone ', h('kbd', null, keys.clone), '  shove ', h('kbd', null, keys.shove)),
-        s.device && h('span.swap', null, h('button.arrow', { tabIndex: -1, 'aria-label': 'Previous crew', onclick: (e: Event) => { e.stopPropagation(); swap(i, -1); } }, '◀'), ' crew ', h('button.arrow', { tabIndex: -1, 'aria-label': 'Next crew', onclick: (e: Event) => { e.stopPropagation(); swap(i, 1); } }, '▶'),
-          h('button.arrow', { tabIndex: -1, 'aria-label': 'Leave', onclick: (e: Event) => { e.stopPropagation(); leave(s); } }, '✕')));
-    }));
+    row.replaceChildren(...seats.map((s, i) => seatCard(app, {
+      look: s.look, joined: !!s.device, device: s.device, title: s.device ? `Player ${++p}` : '', small: s.device ? deviceName(s.device) : '',
+      join: () => { const kb = (['kb1', 'kb2'] as const).find((d) => !seats.some((q) => q.device === d)); if (kb) join(kb, i); }, swap: (d) => swap(i, d), leave: () => leave(s),
+    })));
     go.classList.toggle('on', humans() > 0);
     note.textContent = humans() ? 'Everyone in? Press the same key again to go on. Left and right change your crew.' : 'To join, press F on the left of the keyboard, the full stop on the right, or A on a controller.';
   };
@@ -145,18 +152,24 @@ export function playing(): Seat[] {
   return seats.filter((s) => used.has(s)).map((s) => ({ ...s }));
 }
 
-export function setupScreen(app: App): Screen {
+/** An online room chooses its game on the same screen. */
+export interface Room { people: number; start(m: Omit<MatchSetup, 'seats'>, crews: number): void; back(): void }
+
+export function setupScreen(app: App, room?: Room): Screen {
   app.audio.music('menu');
-  dropMissing(app);
+  if (!room) dropMissing(app);
+  const players = room?.people ?? seats.filter((s) => s.device).length;
   const f = focusFor(app);
   const text = h('p.modetext'), about = h('p.arenatext');
   const start = () => {
     const arena = settings.arena === 'any' ? ARENAS[Math.floor(Math.random() * ARENAS.length)].id : settings.arena;
     app.audio.ui('start');
-    app.show(new MatchScreen(app, { mode: settings.mode, arena, seats: playing(), level: settings.level, rules: houseRules() }));
+    const game = { mode: settings.mode, arena, level: settings.level, rules: houseRules() };
+    if (room) { room.start(game, settings.crews); return; }
+    app.show(new MatchScreen(app, { ...game, seats: playing() }));
     app.devices.letGo();
   };
-  const back = () => { app.audio.ui('back'); app.show(lobby(app)); };
+  const back = () => { app.audio.ui('back'); if (room) room.back(); else app.show(lobby(app)); };
   const startBtn = button(f, 'Start', start, '.main');
   const modes = MODES.map((m) => f.add({ el: h('button.card.mode', null, m.name), ok: () => { settings.mode = m.id; save(); mark(); preview(); } }));
   const arenas = [...ARENAS.map((a) => ({ id: a.id as string, name: a.name, bg: a.background })), { id: 'any', name: 'Surprise me', bg: '#24242c' }].map((a) => ({
@@ -171,21 +184,21 @@ export function setupScreen(app: App): Screen {
   const preview = () => app.setBackdrop(settings.arena === 'any' ? ARENAS[Math.floor(Math.random() * ARENAS.length)].id : settings.arena, settings.mode);
   mark();
   preview();
-  const people = Math.max(2, seats.filter((s) => s.device).length);
+  const people = Math.max(2, players);
   if (settings.crews < people) settings.crews = people;
   const el = h('div.screen.setup', null,
     h('div.panel', null, h('h2', null, 'Choose a game'), h('div.modes', null, ...modes), text, h('div.arenas', null, ...arenas.map((a) => a.el)), about,
-      option(f, 'Crews', [2, 3, 4].filter((n) => n >= people), () => settings.crews, (v) => { settings.crews = v; save(); }, (v) => { const c = v - seats.filter((s) => s.device).length; return c > 0 ? `${v}  (${c} computer${c > 1 ? 's' : ''})` : String(v); }),
+      option(f, 'Crews', [2, 3, 4].filter((n) => n >= people), () => settings.crews, (v) => { settings.crews = v; save(); }, (v) => { const c = v - players; return c > 0 ? `${v}  (${c} computer${c > 1 ? 's' : ''})` : String(v); }),
       option(f, 'Computer skill', LEVELS, () => settings.level, (v) => { settings.level = v; save(); }, (v) => levelName[v]),
       h('div.row', null, button(f, 'Back', back, '.small'), button(f, 'House rules', () => app.openOverlay(rulesMenu(app)), '.small'), startBtn)));
   return {
     el, backdrop: true, nav: (n) => { if (n.kind === 'back') back(); else if (n.kind === 'start') { if (n.device.startsWith('pad')) start(); else back(); } else f.nav(n); },
-    onUnplug: (d) => { if (seats.some((s) => s.device === d)) { app.audio.ui('leave'); app.show(setupScreen(app)); } },
+    onUnplug: (d) => { if (!room && seats.some((s) => s.device === d)) { app.audio.ui('leave'); app.show(setupScreen(app)); } },
   };
 }
 
 // ---- Overlays --------------------------------------------------------------------------
-function overlay(app: App, f: Focus, title: string, kids: (HTMLElement | false | null)[], close: () => void = () => app.closeOverlay()): Screen {
+export function overlay(app: App, f: Focus, title: string, kids: (HTMLElement | false | null)[], close: () => void = () => app.closeOverlay()): Screen {
   return { el: h('div.overlay', null, h('div.panel', null, h('h2', null, title), ...kids)), nav: (n) => { if (n.kind === 'back' || n.kind === 'start') { app.audio.ui('back'); close(); } else f.nav(n); } };
 }
 
@@ -201,7 +214,7 @@ function rulesMenu(app: App): Screen {
   ]);
 }
 
-function settingsMenu(app: App): Screen {
+export function settingsMenu(app: App): Screen {
   const f = focusFor(app);
   const ten = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const bar = (n: number) => (n ? '▮'.repeat(n) + '▯'.repeat(10 - n) : 'Off');
@@ -214,7 +227,7 @@ function settingsMenu(app: App): Screen {
   ]);
 }
 
-function controlsMenu(app: App): Screen {
+export function controlsMenu(app: App): Screen {
   const f = focusFor(app);
   const sony = (['pad0', 'pad1', 'pad2', 'pad3'] as const).some((d) => app.devices.connected(d) && keyNames(d).clone === '✕');
   const row = (...c: string[]) => h('tr', null, ...c.map((t, i) => h(i ? 'td' : 'th', null, t)));
@@ -262,33 +275,39 @@ function awards(stats: Stats[]): string[] {
   return out;
 }
 
-export function resultsScreen(app: App, setup: MatchSetup, r: { score: number[]; winners: number[]; stats: Stats[]; tags: string[] }): Screen {
+/** Online only the host chooses what comes next. Without `again` this machine waits for that. */
+export interface After { again?: (arena: string) => void; change?: () => void; leave: () => void }
+
+export function resultsScreen(app: App, setup: MatchSetup, r: Result, net?: After): Screen {
   const f = focusFor(app);
   app.audio.music('results');
   app.audio.intensity(0);
   const aw = awards(r.stats);
   const order = r.score.map((_, i) => i).sort((a, b) => Number(r.winners.includes(b)) - Number(r.winners.includes(a)) || r.score[b] - r.score[a]);
   const names = r.winners.map((w) => CREWS[setup.seats[w].look].name);
-  const again = (arena: string) => { app.audio.ui('start'); 
+  const again = (arena: string) => { app.audio.ui('start');
+    if (net) { net.again?.(arena); return; }
     // A controller that has gone since then is played by the computer.
     const now = setup.seats.map((s) => ({ ...s, device: s.device && app.devices.connected(s.device) ? s.device : null }));
     app.show(new MatchScreen(app, { ...setup, seats: now, arena }));
     app.devices.letGo();
   };
+  const change = () => { if (net) net.change?.(); else app.show(setupScreen(app)); };
   const next = ARENAS[(ARENAS.findIndex((a) => a.id === setup.arena) + 1) % ARENAS.length];
   const max = Math.max(1, ...r.score);
   const el = h('div.screen.results', null,
     h('h2', null, names.length ? `${names.join(' and ')} ${names.length > 1 ? 'share it' : 'win'}!` : 'Nobody wins!'),
     h('div.podium', null, ...order.map((i, place) => {
       const k = CREWS[setup.seats[i].look], won = r.winners.includes(i);
-      return h('div.place' + (won ? '.won' : ''), { style: `--c:${k.ui};--t:${k.text};--h:${Math.round(20 + 70 * (r.score[i] / max))}px;--i:${place}` },
+      return h('div.place' + (won ? '.won' : ''), { style: `--c:${k.ui};--t:${k.text};--h:calc(var(--u) * ${(1.6 + 5.4 * (r.score[i] / max)).toFixed(2)});--i:${place}` },
         h('img', { src: app.view.portrait(setup.seats[i].look, 320, won ? { armUp: 1, mouth: 0.9 } : { armUp: 0.05, mouth: 0.1 }), alt: '' }),
         h('div.block', null, h('b', null, r.score[i]), h('span', null, `${k.name} (${r.tags[i]})`), h('small', null, aw[i])));
     })),
-    h('div.row', null, button(f, 'Play again', () => again(setup.arena), '.main'), button(f, `Next: ${next.name}`, () => again(next.id)), button(f, 'Change game', () => app.show(setupScreen(app))), button(f, 'Main menu', () => app.show(titleScreen(app)))));
+    h('div.row', null, ...(net && !net.again ? [h('p.foot', null, 'The host is choosing what comes next.')] : [button(f, 'Play again', () => again(setup.arena), '.main'), button(f, `Next: ${next.name}`, () => again(next.id)), button(f, 'Change game', change)]),
+      button(f, net ? 'Leave' : 'Main menu', () => (net ? net.leave() : app.show(titleScreen(app))))));
   // Ignore the first moment, so nobody skips the results by mashing.
   let open = 0;
-  return { el, backdrop: true, update: (dt) => { open += dt; }, nav: (n) => { if (open < 0.7) return; if (n.kind === 'back') { app.audio.ui('back'); app.show(setupScreen(app)); } else if (n.kind !== 'start') f.nav(n); } };
+  return { el, backdrop: true, update: (dt) => { open += dt; }, nav: (n) => { if (open < 0.7) return; if (n.kind === 'back') { app.audio.ui('back'); change(); } else if (n.kind !== 'start') f.nav(n); } };
 }
 
 // ---- One big crew ---------------------------------------------------------------------------

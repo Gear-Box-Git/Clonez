@@ -7,10 +7,12 @@ export interface Settings {
   level: BotLevel; crews: number; winScore: number; minutes: number; maxClones: number; charge: number;
   mode: 'classic' | 'last' | 'copycat'; arena: string;
   stars: number[]; best: number[]; learned: boolean;
+  /** What friends see online. */
+  name: string;
 }
 const DEFAULTS: Settings = {
   music: 7, sfx: 9, quality: 'high', calm: false, level: 'normal', crews: 4, winScore: RULES.winScore, minutes: RULES.matchTime / 60,
-  maxClones: RULES.maxClones, charge: RULES.chargeTime, mode: 'classic', arena: 'print', stars: [], best: [], learned: false,
+  maxClones: RULES.maxClones, charge: RULES.chargeTime, mode: 'classic', arena: 'print', stars: [], best: [], learned: false, name: '',
 };
 const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   quality: ['high', 'low'], level: ['easy', 'normal', 'hard'], mode: ['classic', 'last', 'copycat'], crews: [2, 3, 4], arena: ['any', ...ARENAS.map((a) => a.id)],
