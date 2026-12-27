@@ -10,9 +10,11 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    # This repository names its commits with SHA-256. Without this, checkout makes a SHA-1 copy and cannot find them.
+    env: { GIT_DEFAULT_HASH: sha256 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test -- --testTimeout=60000
@@ -29,9 +31,9 @@ jobs:
         # Uses the public meeting points, which may be down. That should not stop a build.
         continue-on-error: true
         run: npx tsx tools/windows-check.ts internet
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: Clonez, path: out/, if-no-files-found: error }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: pictures, path: .shots/ }
+        with: { name: pictures, path: .shots/, include-hidden-files: true }
