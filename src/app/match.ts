@@ -4,15 +4,36 @@ import { CREWS, type Rules } from '../config';
 import type { DeviceId, Nav } from '../input/devices';
 import { arenaById } from '../sim/arenas';
 import { Sim } from '../sim/sim';
-import { NO_INPUT, type Crew, type SimEvent } from '../sim/types';
+import { NO_INPUT, type Crew, type MatchOptions, type SimEvent } from '../sim/types';
 import { h } from '../ui/dom';
 import type { App, Screen } from './app';
 import { Hud } from './hud';
 import { pauseButton, pauseMenu, resultsScreen } from './menus';
 
-export interface Seat { device: DeviceId | null; look: number }
+/** `tag` is set online: the player's name. `away` is somebody on another machine. */
+export interface Seat { device: DeviceId | null; look: number; tag?: string; away?: boolean }
 export interface MatchSetup { mode: 'classic' | 'last' | 'copycat'; arena: string; seats: Seat[]; level: BotLevel; rules: Partial<Rules> }
 export type Stats = Crew['stats'];
+export const noStats = (): Stats => ({ hops: 0, bumps: 0, clones: 0, shoves: 0, hits: 0, falls: 0, locks: 0, knockouts: 0, biggest: 0 });
+export const simOptions = (m: MatchSetup, seed: number): MatchOptions => ({ mode: m.mode, arena: arenaById(m.arena), looks: m.seats.map((s) => s.look), seed, rules: m.rules });
+
+/** What an online match does differently (src/app/online.ts). */
+export interface Live {
+  /** Called for every round with fresh rules and before the picture loads. Returns the sim to show. */
+  begin(m: MatchScreen, first: boolean): Sim;
+  /** Moves the match on. Called once per frame while playing. */
+  play(m: MatchScreen): void;
+  /** Every frame, whatever is on screen. */
+  tick(m: MatchScreen, dt: number): void;
+  /** The match has begun elsewhere: no more counting down. */
+  hurry(): boolean;
+  /** After a round: true when this machine may start the next one. */
+  leads: boolean;
+  menu(m: MatchScreen): void;
+  results(m: MatchScreen, r: Result): void;
+  readonly wins: number[]; readonly stats: Stats[];
+}
+export interface Result { score: number[]; winners: number[]; stats: Stats[]; tags: string[] }
 
 /** One match on screen: countdown, play, celebration, results. Last crew standing plays several rounds. */
 export class MatchScreen implements Screen {
@@ -30,20 +51,22 @@ export class MatchScreen implements Screen {
   private fitted = '';
   get arena(): string { return this.setup.arena; }
 
-  constructor(readonly app: App, readonly setup: MatchSetup) {
+  get live(): boolean { return !!this.net; }
+
+  constructor(readonly app: App, readonly setup: MatchSetup, private readonly net: Live | null = null) {
     let p = 0;
-    this.tags = setup.seats.map((s) => (s.device ? `P${++p}` : 'CPU'));
-    this.wins = setup.seats.map(() => 0);
-    this.stats = setup.seats.map(() => ({ hops: 0, bumps: 0, clones: 0, shoves: 0, hits: 0, falls: 0, locks: 0, knockouts: 0, biggest: 0 }));
-    this.newRound(true);
+    this.tags = setup.seats.map((s) => s.tag ?? (s.device ? `P${++p}` : 'CPU'));
+    this.wins = net?.wins ?? setup.seats.map(() => 0);
+    this.stats = net?.stats ?? setup.seats.map(noStats);
+    this.newRound(!net || !this.wins.some(Boolean));
     app.audio.music(setup.mode === 'classic' ? 'match' : setup.mode, setup.arena);
   }
 
-  private newRound(first: boolean): void {
+  newRound(first: boolean): void {
     const { setup, app } = this;
     const seed = Math.floor(Math.random() * 2 ** 31);
-    this.sim = new Sim({ mode: setup.mode, arena: arenaById(setup.arena), looks: setup.seats.map((s) => s.look), seed, rules: setup.rules });
-    this.bots = setup.seats.map((s, i) => (s.device ? null : new Bot(i, setup.level, seed + i * 77)));
+    this.sim = this.net?.begin(this, first) ?? new Sim(simOptions(setup, seed));
+    if (!this.net) this.bots = setup.seats.map((s, i) => (s.device ? null : new Bot(i, setup.level, seed + i * 77)));
     app.view.load(this.sim);
     this.hud = new Hud(app.view, this.sim, this.tags, setup.mode === 'last' ? this.wins : null, this.sim.rules.lastRounds);
     this.el.replaceChildren(this.hud.el, pauseButton(() => this.pause()));
@@ -61,18 +84,21 @@ export class MatchScreen implements Screen {
   }
 
   nav(n: Nav): void { if (n.kind === 'start') this.pause(); }
-  onUnplug(d: DeviceId): void { if (this.setup.seats.some((s) => s.device === d)) this.pause('Controller unplugged. Plug it back in to go on.'); }
-  onHidden(): void { this.pause(); }
+  onUnplug(d: DeviceId): void { if (this.net) { if (this.setup.seats.some((s) => s.device === d)) this.hud.sticker('Controller unplugged'); return; } if (this.setup.seats.some((s) => s.device === d)) this.pause('Controller unplugged. Plug it back in to go on.'); }
+  onHidden(): void { if (!this.net) this.pause(); }
   private pause(note = ''): void {
     if (this.app.covered || (this.phase === 'after' && this.setup.mode !== 'last')) return;
     this.app.audio.ui('pause');
+    if (this.net) { this.net.menu(this); return; }
     this.app.openOverlay(pauseMenu(this.app, { note, restart: () => this.app.show(new MatchScreen(this.app, this.setup)) }));
   }
 
   update(dt: number): void {
     const { app, sim } = this;
     this.fit();
-    if (app.covered) return;
+    this.net?.tick(this, dt);
+    if (app.screen !== this || (app.covered && !this.net)) return;
+    if (this.phase === 'intro' && this.net?.hurry()) { this.card?.remove(); this.card = null; this.count = 1; this.timer = 0; }
     if (this.phase === 'intro') {
       app.steps(() => {});
       this.timer -= dt;
@@ -85,25 +111,25 @@ export class MatchScreen implements Screen {
         else { this.hud.shout('Go!', 0.6); app.audio.ui('go'); this.hud.tags(sim, null); this.phase = 'play'; }
       }
     } else if (this.phase === 'play') {
+      if (this.net) this.net.play(this);
+      else {
       // Once every player is out, the computers finish at double speed.
       const watching = this.setup.mode === 'last' && this.setup.seats.some((s) => s.device) && this.setup.seats.every((s, i) => !s.device || sim.crews[i].out);
       app.steps(() => {
         for (let k = watching ? 2 : 1; k > 0 && !sim.over; k--) {
           const inputs = sim.crews.map((_, i) => { const d = this.setup.seats[i].device; return d ? app.devices.read(d) : this.bots[i]?.think(sim) ?? NO_INPUT; });
-          const ev = sim.step(inputs);
-          app.view.onEvents(ev);
-          app.audio.events(ev, sim);
-          this.react(ev);
+          this.tell(sim.step(inputs));
         }
         return !sim.over;
       });
+      }
       app.audio.intensity(matchIntensity(sim));
       if (sim.over) this.roundOver();
     } else {
       app.steps(() => {});
       if ((this.timer -= dt) <= 0) {
         if (this.finished()) this.results();
-        else this.newRound(false);
+        else if (this.net?.leads ?? true) this.newRound(false);
       }
     }
     this.hud.update(sim, dt);
@@ -118,6 +144,12 @@ export class MatchScreen implements Screen {
     if (this.phase === 'intro' && this.count < 4 && this.setup.mode !== 'copycat') this.hud.tags(this.sim, this.tags);
   }
 
+  /** Shows and plays what just happened. */
+  tell(ev: SimEvent[]): void {
+    this.app.view.onEvents(ev);
+    this.app.audio.events(ev, this.sim);
+    this.react(ev);
+  }
   private react(events: readonly SimEvent[]): void {
     const { sim, hud } = this;
     const buzz = (crew: number, power: number, ms: number) => { const d = this.setup.seats[crew].device; if (d) this.app.devices.rumble(d, power, ms); };
@@ -160,6 +192,7 @@ export class MatchScreen implements Screen {
     const last = this.setup.mode === 'last';
     const score = last ? [...this.wins] : this.sim.crews.map((c) => c.score);
     const best = Math.max(...score);
-    this.app.show(resultsScreen(this.app, this.setup, { score, winners: last ? score.flatMap((s, i) => (s === best ? [i] : [])) : this.sim.winners, stats: this.stats, tags: this.tags }));
+    const r: Result = { score, winners: last ? score.flatMap((s, i) => (s === best ? [i] : [])) : this.sim.winners, stats: this.stats, tags: this.tags };
+    if (this.net) this.net.results(this, r); else this.app.show(resultsScreen(this.app, this.setup, r));
   }
 }

@@ -68,9 +68,9 @@ export class Devices {
 
   constructor() {
     addEventListener('keydown', (e) => {
-      const typing = (e.target as HTMLElement)?.tagName === 'INPUT';
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return; // the letters are for the text field
       const dev = this.deviceOf(e.code);
-      if (!typing && (/^(Arrow|Space|Slash|Period|Tab|Enter|Numpad|Quote)/.test(e.code) || (dev && e.ctrlKey))) e.preventDefault();
+      if (/^(Arrow|Space|Slash|Period|Tab|Enter|Numpad|Quote)/.test(e.code) || (dev && e.ctrlKey)) e.preventDefault();
       this.onAny();
       // With Command down a Mac never reports the key going up again, so it would stick.
       if (e.metaKey) return;

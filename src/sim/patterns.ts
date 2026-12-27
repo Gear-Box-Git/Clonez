@@ -1,6 +1,6 @@
 import type { Grid } from './grid';
 import { DX, DY, type Pos } from './types';
-import type { Rng } from './rng';
+import { dist, type Rng } from './rng';
 
 /** Pattern shapes. '*' plate, '#' needs a wall there (the wall trick), '.' anything. */
 const SHAPES: { rows: string[]; weight: number }[] = [
@@ -95,7 +95,7 @@ export function pickPattern(grid: Grid, rng: Rng, ask: PatternAsk): Pos[] | null
           if (grid.glassX !== null && cells.some((p) => grid.farSide(p.x) !== grid.farSide(cells[0].x))) continue;
           if (cells.some((p) => ask.taken.some((q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) < (strict ? 3 : 2)))) continue;
           const c = centre(cells);
-          if (strict && ask.avoid && Math.hypot(c.x - ask.avoid.x, c.y - ask.avoid.y) < 3.5) continue;
+          if (strict && ask.avoid && dist(c.x - ask.avoid.x, c.y - ask.avoid.y) < 3.5) continue;
           const on = cells.filter((p) => ask.bodies.some((b) => b.x === p.x && b.y === p.y)).length;
           if (strict && on > 1) continue;
           options.push({ cells, w: s.weight * size });

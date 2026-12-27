@@ -99,6 +99,38 @@ export type Rules = typeof RULES;
 
 export const TICK_RATE = 60;
 
+/** Online play. Steps and ticks are 1/60 s. */
+export const NET = {
+  /** Goes up whenever the rules or the messages change, so two different versions never try to play together. */
+  version: 1,
+  /** Steps of each guest the host likes to have in hand. More means fewer hiccups on a shaky line, but a longer wait before others see a move. */
+  spare: 1,
+  /** A guest stops and waits when this many of its steps are unanswered (0.6 s). */
+  maxAhead: 36,
+  /** With more steps than this waiting, the host skips the ones in which nothing changed. */
+  pile: 10,
+  /** When a guest goes quiet its crew keeps doing the last thing for this long, then stands still. */
+  holdOn: 15,
+  /** A guest this far behind gets the whole match at once instead of tick by tick. */
+  longGap: 90,
+  /** Guests take a push that is younger than this for a tap. Held longer, it counts as walking. */
+  tap: 14,
+  /** How often both sides check that they play the same match. */
+  checkEvery: 60,
+  /** Door number of a game on the home network. */
+  port: 5210,
+  /** Nothing heard for this many seconds: the other side is gone. */
+  silence: 10,
+
+  /**
+   * Internet games only. Free public servers that carry one short, encrypted hello between two players; after that they talk
+   * to each other directly. Three, so it still works when one is down. No account needed.
+   */
+  meeting: ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'],
+  /** Tells each player their own internet address. Add a TURN server here to also connect the few networks that allow no direct line. */
+  ice: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] as { urls: string[]; username?: string; credential?: string }[],
+};
+
 /** The four crews, in the order of the concept page. */
 export const CREWS = [
   { name: 'Fins', color: '#1ba6e6', ui: '#0077b0', text: '#ffffff', pad: '#7fcbee' },

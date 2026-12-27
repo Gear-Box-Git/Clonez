@@ -1,0 +1,56 @@
+# Tests the game, makes Clonez.exe and Clonez.zip on Windows, and plays them online. The files are under "Artifacts" on the run's page.
+name: Windows build
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'windows-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # This repository names its commits with SHA-256. Without this, checkout makes a SHA-1 copy and cannot find them.
+    env: { GIT_DEFAULT_HASH: sha256 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test -- --testTimeout=60000
+      - run: npm run exe
+      - name: Make Clonez.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item release/Clonez.exe out/
+          Compress-Archive -Path Clonez.html, desktop/how-to-play.txt -DestinationPath out/Clonez.zip
+      - name: Start Clonez.exe and play on the network
+        run: npx tsx tools/windows-check.ts lan
+      - name: Play over the internet
+        # Uses the public meeting points, which may be down. That should not stop a build.
+        continue-on-error: true
+        run: npx tsx tools/windows-check.ts internet
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: Clonez, path: out/, if-no-files-found: error }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: pictures, path: .shots/, include-hidden-files: true }
+
+  # A new version number in package.json, once it is on main, becomes a release with both files.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          version="v$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | jq -r .version)"
+          if gh release view "$version" >/dev/null 2>&1; then echo "$version is already out"; exit 0; fi
+          gh run download "$GITHUB_RUN_ID" -n Clonez -D files
+          gh release create "$version" files/Clonez.exe files/Clonez.zip --target "$GITHUB_SHA" --title "Clonez ${version#v}" \
+            --notes "Windows: download Clonez.exe and double-click it. It is not signed, so Windows may ask: choose More info, then Run anyway. Any computer: unzip Clonez.zip and open Clonez.html. Friends who play online together need the same version."

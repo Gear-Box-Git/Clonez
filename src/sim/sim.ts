@@ -1,9 +1,9 @@
 import { RULES, TICK_RATE, type Rules } from '../config';
 import { Grid } from './grid';
 import { centre, pickPattern } from './patterns';
-import { Rng } from './rng';
+import { Rng, dist } from './rng';
 import { clonePlace, orderFor, resolveMoves, settleOrder, slideOrder } from './rules';
-import type { Clone, Crew, CrewInput, Dir, MatchOptions, MotionKind, Pattern, Pos, SimEvent } from './types';
+import type { Clone, Crew, CrewInput, Dir, MatchOptions, MotionKind, Pattern, Pos, SimEvent, Tile } from './types';
 import { DX, DY, NO_INPUT, opposite } from './types';
 
 interface Control {
@@ -15,8 +15,21 @@ interface Control {
   nextHop: number; earliest: number; repeats: number; teetered: boolean; shoveReady: number;
 }
 
+/** Everything about a match that changes while it runs. Plain data, so it can also travel as JSON (where Infinity turns into null). */
+export interface SimState {
+  tick: number; over: boolean; winners: number[]; overtime: boolean; beltAt: number; shrinkQueue: Pos[][]; shrinkAt: number; rng: number;
+  control: Control[]; crews: Crew[]; patterns: Pattern[]; tiles: Pick<Tile, 'hp' | 'state' | 'since'>[];
+  landings: { at: number; x: number; y: number }[]; blame: [number, { crew: number; at: number }][];
+  lastCentre: Pos | null; nextId: number; nextPattern: number; starterCount: number; solvedAt: number;
+}
+
 /** How long a falling body stays around for drawing. */
 const FALL_SECONDS = 1.1;
+
+const copyControl = (k: Control): Control => ({ ...k, push: k.push && { ...k.push }, clonePush: k.clonePush && { ...k.clonePush } });
+const copyCrew = (c: Crew): Crew => ({
+  ...c, clones: c.clones.map((b) => ({ ...b })), falling: c.falling.map((b) => ({ ...b })), stats: { ...c.stats }, budget: c.budget ?? Infinity, cheerUntil: c.cheerUntil ?? Infinity,
+});
 
 /**
  * One match (or one round, or one puzzle attempt). No drawing, sound or clocks in here: call step() 60 times a second,
@@ -41,12 +54,15 @@ export class Sim {
   private readonly control: Control[] = [];
   private readonly occ = new Map<number, Clone>();
   private readonly landings: { at: number; x: number; y: number }[] = [];
-  private readonly blame = new WeakMap<Clone, { crew: number; at: number }>();
+  /** Who pushed a body last, by body id. */
+  private readonly blame = new Map<number, { crew: number; at: number }>();
   private lastCentre: Pos | null = null;
   private nextId = 1;
   private nextPattern = 1;
   private starterCount = 0;
   private solvedAt = 0;
+  /** A guess at what comes next (online play). It never declares a winner: only the real match does that. */
+  guess = false;
 
   constructor(readonly options: MatchOptions) {
     this.rules = { ...RULES, ...options.rules };
@@ -92,6 +108,46 @@ export class Sim {
   cloneAt(x: number, y: number): Clone | null { return this.occ.get(this.key(x, y)) ?? null; }
   frozen(c: Crew): boolean { return this.tick < c.frozenUntil; }
   chargeSeconds(c: Crew): number { return this.rules.chargeTime + this.rules.chargePerExtra * Math.max(0, c.clones.length - 3); }
+
+  // ---- Copies ----------------------------------------------------------------
+  /** A copy of the match as it stands. A sim made with the same options can go on from it. */
+  state(): SimState {
+    return {
+      tick: this.tick, over: this.over, winners: [...this.winners], overtime: this.overtime, beltAt: this.beltAt, shrinkQueue: [...this.shrinkQueue], shrinkAt: this.shrinkAt,
+      rng: this.rng.state, control: this.control.map(copyControl), crews: this.crews.map(copyCrew), patterns: this.patterns.map((p) => ({ ...p })),
+      tiles: this.grid.tiles.map(({ hp, state, since }) => ({ hp, state, since })), landings: this.landings.map((l) => ({ ...l })), blame: [...this.blame].map(([id, b]) => [id, { ...b }]),
+      lastCentre: this.lastCentre, nextId: this.nextId, nextPattern: this.nextPattern, starterCount: this.starterCount, solvedAt: this.solvedAt,
+    };
+  }
+  /** Goes on from this copy. The crews and tiles stay the same objects, so the picture need not be loaded again. */
+  restore(s: SimState): void {
+    this.tick = s.tick; this.over = s.over; this.winners = [...s.winners]; this.overtime = s.overtime; this.beltAt = s.beltAt;
+    this.shrinkQueue = [...s.shrinkQueue]; this.shrinkAt = s.shrinkAt; this.rng.state = s.rng;
+    s.control.forEach((k, i) => Object.assign(this.control[i], copyControl(k)));
+    s.crews.forEach((c, i) => Object.assign(this.crews[i], copyCrew(c)));
+    this.patterns = s.patterns.map((p) => ({ ...p }));
+    s.tiles.forEach((t, i) => Object.assign(this.grid.tiles[i], t));
+    this.landings.splice(0, Infinity, ...s.landings.map((l) => ({ ...l })));
+    this.blame.clear();
+    for (const [id, b] of s.blame) this.blame.set(id, { ...b });
+    this.lastCentre = s.lastCentre; this.nextId = s.nextId; this.nextPattern = s.nextPattern; this.starterCount = s.starterCount; this.solvedAt = s.solvedAt;
+    this.occ.clear();
+    for (const c of this.crews) for (const b of c.clones) this.place(b);
+    this.events = [];
+  }
+  /** One number for the whole match. Two machines that agree on it are playing the same match. */
+  hash(): number {
+    let a = 2166136261;
+    const add = (...v: number[]) => { for (const n of v) a = Math.imul(a ^ (n | 0), 16777619); };
+    add(this.tick, Number(this.over), this.rng.state, this.nextId, this.nextPattern, this.beltAt, this.shrinkAt, this.landings.length);
+    this.crews.forEach((c, i) => {
+      add(c.score, Math.round(c.charge * 1e4), c.frozenUntil, c.respawnAt ?? -1, c.clones.length, Number(c.out), this.control[i].nextHop, this.control[i].shoveReady);
+      for (const b of c.clones) add(b.id, b.x, b.y, b.facing, b.sliding ?? -1);
+    });
+    for (const p of this.patterns) add(p.id, Math.round(p.progress * 1e4), p.cells[0].x, p.cells[0].y);
+    for (const t of this.grid.tiles) if (t.kind !== 'floor' || t.state !== 'solid') add(t.hp, t.since, t.state.length);
+    return a >>> 0;
+  }
 
   // ---- One step --------------------------------------------------------------
   step(inputs: readonly CrewInput[]): SimEvent[] {
@@ -297,7 +353,7 @@ export class Sim {
       if (!line.length || stuck || line.length > force || this.grid.isWall(x, y)) continue;
       for (const o of line.reverse()) {
         pushed.add(o);
-        this.blame.set(o, { crew: c.index, at: t });
+        this.blame.set(o.id, { crew: c.index, at: t });
         this.events.push({ type: 'shoved', crew: o.crew, by: c.index, clone: o.id, dir: f });
         hits++;
         const tx = o.x + DX[f], ty = o.y + DY[f];
@@ -356,7 +412,7 @@ export class Sim {
 
   private fall(b: Clone, dir: Dir, by: number | null, hopSeconds: number): void {
     const c = this.crews[b.crew], r = this.rules;
-    const seen = this.blame.get(b);
+    const seen = this.blame.get(b.id);
     if (by === null && seen && this.tick - seen.at < this.ticks(1)) by = seen.crew;
     c.clones.splice(c.clones.indexOf(b), 1);
     this.lift(b);
@@ -364,6 +420,7 @@ export class Sim {
     this.move(b, 'fall', b.x + (over ? 0 : DX[dir]), b.y + (over ? 0 : DY[dir]), dir, hopSeconds + FALL_SECONDS);
     b.sliding = null;
     c.falling.push(b);
+    this.blame.delete(b.id);
     c.stats.falls++;
     if (by !== null) this.crews[by].stats.knockouts++;
     c.frozenUntil = Math.max(c.frozenUntil, this.tick + this.ticks(hopSeconds + r.freezeTime));
@@ -406,7 +463,7 @@ export class Sim {
       const t = this.grid.at(x, y)!;
       if (!this.grid.isFloor(x, y) || t.state !== 'solid' || t.kind === 'ice' || t.kind === 'belt' || this.cloneAt(x, y)) continue;
       if (this.grid.farSide(x) !== this.grid.farSide(from.x)) continue;
-      const d = Math.hypot(x - from.x, y - from.y) + (this.patterns.some((p) => p.cells.some((q) => q.x === x && q.y === y)) ? 3 : 0);
+      const d = dist(x - from.x, y - from.y) + (this.patterns.some((p) => p.cells.some((q) => q.x === x && q.y === y)) ? 3 : 0);
       if (d < bd) { bd = d; best = { x, y }; }
     }
     return best;
@@ -460,11 +517,11 @@ export class Sim {
         this.events.push({ type: 'drop', x, y });
         const b = this.cloneAt(x, y);
         if (b) this.fall(b, b.facing, null, 0);
-      } else if (t.state === 'gone' && t.kind === 'crumble' && t.hp >= 0 && this.tick - t.since >= this.ticks(this.rules.crumbleRegrow)) this.restore(x, y);
+      } else if (t.state === 'gone' && t.kind === 'crumble' && t.hp >= 0 && this.tick - t.since >= this.ticks(this.rules.crumbleRegrow)) this.mend(x, y);
     }
   }
 
-  private restore(x: number, y: number): void {
+  private mend(x: number, y: number): void {
     const t = this.grid.at(x, y)!;
     t.hp = this.rules.crumbleHits;
     if (t.state === 'gone') this.events.push({ type: 'return', x, y });
@@ -477,7 +534,7 @@ export class Sim {
     const cells: (Pos & { ring: number; a: number })[] = [];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       if (this.grid.at(x, y)!.kind === 'hole') continue;
-      cells.push({ x, y, ring: Math.min(x, y, w - 1 - x, h - 1 - y), a: (Math.atan2(y - (h - 1) / 2, x - (w - 1) / 2) + Math.PI * 2) % Math.PI });
+      cells.push({ x, y, ring: Math.min(x, y, w - 1 - x, h - 1 - y), a: Math.round(((Math.atan2(y - (h - 1) / 2, x - (w - 1) / 2) + Math.PI * 2) % Math.PI) * 1e6) });
     }
     cells.sort((p, q) => p.ring - q.ring || p.a - q.a);
     // Opposite tiles go together, so no corner is luckier than another. The last few go one at a time:
@@ -503,7 +560,7 @@ export class Sim {
         if (o.crew !== b.crew && this.grid.at(tx, ty)!.kind === 'ice' && o.sliding === null && this.tick >= o.protectedUntil) {
           o.sliding = d;
           o.slideNext = this.tick + 2;
-          this.blame.set(o, { crew: b.crew, at: this.tick });
+          this.blame.set(o.id, { crew: b.crew, at: this.tick });
           this.events.push({ type: 'shoved', crew: o.crew, by: b.crew, clone: o.id, dir: d });
         }
         continue;
@@ -554,7 +611,7 @@ export class Sim {
     let cells: Pos[] | null = null;
     if (this.starterCount < 2) {
       // The first patterns sit right beside a wall that solves them.
-      const free = this.options.arena.starters.map((s) => s.map(([x, y]) => ({ x, y }))).filter((s) => !s.some((p) => taken.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 2)));
+      const free = this.options.arena.starters.map((s) => s.map(([x, y]) => ({ x, y }))).filter((s) => !s.some((p) => taken.some((q) => dist(p.x - q.x, p.y - q.y) < 2)));
       if (free.length) cells = this.rng.pick(free);
       this.starterCount++;
     }
@@ -562,7 +619,7 @@ export class Sim {
       taken, avoid: this.lastCentre, bodies, growth: this.overtime ? 0 : Math.min(1, this.time / 60), maxPlates: Math.min(this.options.arena.maxPlates ?? 5, this.rules.maxClones),
     });
     if (!cells) return;
-    for (const p of cells) if (this.grid.at(p.x, p.y)!.kind === 'crumble') this.restore(p.x, p.y);
+    for (const p of cells) if (this.grid.at(p.x, p.y)!.kind === 'crumble') this.mend(p.x, p.y);
     const p: Pattern = { id: this.nextPattern++, cells, lit: this.tick, holder: null, progress: 0 };
     this.patterns.push(p);
     this.events.push({ type: 'lit', pattern: p.id, cells });
@@ -650,6 +707,7 @@ export class Sim {
   }
 
   private finish(winners: number[]): void {
+    if (this.guess) return;
     this.over = true;
     this.winners = winners;
     for (const w of winners) this.crews[w].cheerUntil = Infinity;

@@ -22,12 +22,13 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .panel .btn:not(.on):not(:hover) { background: #ecebf2; }
 
 /* Title */
-.title { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 0 6vw; gap: calc(var(--u) * 1.1); background: linear-gradient(90deg, #15162acc 0, #15162a99 26%, #15162a00 56%); }
-.logo { font-size: calc(var(--u) * 9.5); line-height: .9; margin: 0; display: flex; }
+.title { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 0 6vw; gap: calc(var(--u) * .7); background: linear-gradient(90deg, #15162acc 0, #15162a99 26%, #15162a00 56%); }
+.logo { font-size: calc(var(--u) * 8.6); line-height: .9; margin: 0; display: flex; }
 .logo span { color: var(--c); -webkit-text-stroke: calc(var(--u) * 1.3) #fff; paint-order: stroke fill; animation: hop 2.4s calc(var(--i) * .09s) infinite cubic-bezier(.3, .7, .4, 1); }
 @keyframes hop { 0%, 22%, 100% { transform: none; } 6% { transform: translateY(-.13em) rotate(-3deg); } 13% { transform: scale(1.06, .92) translateY(.04em); } }
 .tagline { color: #fff; font-size: calc(var(--u) * 2.2); font-weight: 700; margin-bottom: .4em; }
-.title nav { display: flex; flex-direction: column; gap: calc(var(--u) * .95); align-items: stretch; width: calc(var(--u) * 25); }
+.title nav { display: flex; flex-direction: column; gap: calc(var(--u) * .8); align-items: stretch; width: calc(var(--u) * 25); }
+.title nav .btn { padding: .5em 1.1em .46em; }
 .title .main { font-size: calc(var(--u) * 2.9); }
 .fresh:not(.on) { background: #2dff7a; box-shadow: 0 .22em 0 #12a94a; }
 .foot { color: #fff; font-weight: 600; margin-top: .6em; }
@@ -63,6 +64,18 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .option.on { background: var(--yellow); }
 .pick { display: flex; align-items: center; gap: .4em; } .val { min-width: 9.5em; text-align: center; font-size: 1.1em; }
 .setup .main { margin-left: auto; font-size: calc(var(--u) * 2.6); }
+
+/* Online */
+.ui input { pointer-events: auto; user-select: text; font: 400 calc(var(--u) * 2.2)/1.2 'Bagel Fat One', 'Figtree Variable', sans-serif; color: var(--ink); background: #fff; border: calc(var(--u) * .25) solid #b9b7c4; border-radius: .4em; padding: .25em .5em; width: calc(var(--u) * 24); outline: 0; }
+.ui input:focus { border-color: #0077b0; } .ui input::placeholder { color: #b9b7c4; }
+.online .panel { gap: calc(var(--u) * .6); padding-top: calc(var(--u) * 1.8); padding-bottom: calc(var(--u) * 1.6); } .online h3 { margin: .5em 0 0; } .online .main { margin-left: 0; } .online .row .main { margin-left: auto; }
+.says { font-weight: 700; min-height: 2.7em; line-height: 1.2; flex: 1; display: flex; align-items: center; } .games { display: flex; flex-direction: column; gap: calc(var(--u) * .9); max-height: calc(var(--u) * 11); overflow-y: auto; padding: .3em .6em; margin: 0 -.6em; pointer-events: auto; }
+.typed { font: 400 calc(var(--u) * 3)/1 'Bagel Fat One', sans-serif; } .letters { display: grid; grid-template-columns: repeat(9, 1fr); gap: calc(var(--u) * .8); }
+.doors { display: flex; gap: calc(var(--u) * 1.6); align-items: stretch; } .door { background: #fff; border-radius: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.1) calc(var(--u) * 2); display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: .3em; font-weight: 700; }
+.door small { font-weight: 600; font-size: .9em; } .code { font: 400 calc(var(--u) * 5)/1 'Bagel Fat One', sans-serif; letter-spacing: .06em; } .address { font: 400 calc(var(--u) * 2.4)/1.2 'Bagel Fat One', sans-serif; user-select: text; pointer-events: auto; }
+.pill .who { max-width: 5.6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.room { gap: calc(var(--u) * 1.3); } .room .seat { height: calc(var(--u) * 29); } .room .seat img { width: 72%; } .room .foot { margin: 0; }
 
 /* Overlays */
 .overlay { background: #15162a99; display: flex; align-items: center; justify-content: center; pointer-events: auto; }

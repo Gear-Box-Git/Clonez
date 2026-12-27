@@ -7,11 +7,24 @@ Cover the glowing plates before your friends do. A clone that is blocked stays p
 
 ## Play (Windows, Mac or Linux)
 
-1. Download **`Clonez.html`** (on GitHub: open the file, then press the download button).
-2. Double-click it. It opens in your browser. Chrome or Edge is best.
+1. Download **`Clonez.zip`** (or `Clonez.exe` for Windows) from [Releases](https://github.com/Gear-Box-Git/Clonez/releases/latest), and unzip it to get `Clonez.html`.
+2. Double-click `Clonez.html`. It opens in your browser. Chrome or Edge is best.
 3. Choose **Learn to play** the first time. It takes about three minutes.
 
-Nothing to install, and no internet needed. Plug in controllers before or during play and press a button to wake them up.
+Nothing to install, and no internet needed for playing on one screen. Plug in controllers before or during play and press a button to wake them up.
+
+### Play with friends on other computers
+
+Choose **Play online**. Everyone needs the same version of Clonez. Up to four players, spread over the computers in any way (two on one sofa, two far away). Computers fill the empty places.
+
+- **Over the internet:** one person chooses **Open a game** and reads out the 6-letter code. The others type it in and choose **Join**. Works from `Clonez.html` and `Clonez.exe`, with no account and nothing to set up.
+- **On the same network, also without internet:** open a game in `Clonez.exe`. Other copies of `Clonez.exe` list it by themselves. Friends without the game can open the address shown (such as `http://192.168.1.5:5210`) in a browser. Windows asks once whether Clonez may use the network: choose **Allow**. Controllers may not work in a browser opened this way, but keyboards do.
+
+The person who opened the game chooses the arena and mode, and the game ends when they close it. If somebody drops out, a computer takes over, and they get their crew back when they return. Online there is no pause. **One big crew** and **Learn to play** are for one screen only.
+
+If a code is found but the line fails, one of the two networks (some offices, schools and mobile providers) allows no direct connection. Try another network, or add a TURN server under `ice` in [`src/config.ts`](src/config.ts).
+
+How it finds friends: three free public servers pass on one short encrypted hello, and after that the computers talk to each other directly. So players in one game can see each other's internet address, as with most games of this kind.
 
 ### Windows app
 
@@ -45,7 +58,10 @@ npm run dev      # play while editing
 npm test         # rules, puzzles and computer crews
 npm run build    # makes a new Clonez.html
 npm run exe      # makes release/Clonez.exe
+npx tsx tools/online.ts        # plays online between three browsers on this machine
 npx tsx tools/tournament.ts   # hundreds of computer matches, to check balance
 ```
+
+GitHub also builds `Clonez.exe` and `Clonez.zip` on Windows for every change (open a run under **Actions**, then **Artifacts**). A new version number in `package.json` becomes a release once it is on `main`.
 
 Built with TypeScript, three.js and Web Audio. Fonts: Bagel Fat One and Figtree (SIL Open Font License).

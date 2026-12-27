@@ -1,7 +1,7 @@
 CLONEZ
 
 Double-click Clonez.html. It opens in your browser (Chrome or Edge is best).
-Nothing to install, and no internet needed. Choose "Learn to play" first.
+Nothing to install, and no internet needed on one screen. Choose "Learn to play" first.
 
                  Move            Clone         Shove
 Keyboard left    W A S D         F or Space    G or E
@@ -10,3 +10,7 @@ Controller       Stick or cross  A, RB or RT   X, B, LB or LT
 
 Clone: point to a side and press. Or hold the button, choose a side, and let go.
 Pause: Esc, or Start on a controller.
+
+Friends on other computers: choose Play online, then Open a game, and read out the code.
+They choose Play online, type the code, and Join. Everyone needs the same version.
+Same network without internet: open the game in Clonez.exe. Other copies find it by themselves.
